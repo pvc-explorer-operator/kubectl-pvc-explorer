@@ -1,0 +1,7 @@
+title = "kubectl-pvc-explorer gitleaks config"
+
+[allowlist]
+description = "Allow known mock/dev artifacts that are not production credentials"
+paths = [
+  '''^dist/''',
+]

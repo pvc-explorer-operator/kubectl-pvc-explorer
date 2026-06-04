@@ -1,0 +1,263 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"os"
+	"time"
+
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/portforward"
+	"k8s.io/client-go/transport/spdy"
+)
+
+type AgentClient struct {
+	token   string
+	podName string
+	ns      string
+	port    int
+	typed   kubernetes.Interface
+	config  *rest.Config
+
+	stopCh    chan struct{}
+	errCh     chan error
+	localPort int
+	started   bool
+}
+
+func NewAgentClient(ctx context.Context, k8s *K8sClient, ns, name string) (*AgentClient, error) {
+	e, err := k8s.GetExplorer(ctx, ns, name)
+	if err != nil {
+		return nil, err
+	}
+
+	if e.Status.Phase != "Running" {
+		return nil, fmt.Errorf("explorer %s/%s is not running (phase: %s)", ns, name, e.Status.Phase)
+	}
+
+	token, err := k8s.GetAgentToken(ctx, ns, name)
+	if err != nil {
+		return nil, err
+	}
+
+	podName, err := k8s.GetAgentPodName(ctx, ns, name)
+	if err != nil {
+		return nil, err
+	}
+
+	return &AgentClient{
+		token:   token,
+		podName: podName,
+		ns:      ns,
+		port:    int(e.Spec.Port),
+		typed:   k8s.typed,
+		config:  k8s.config,
+		errCh:   make(chan error, 1),
+	}, nil
+}
+
+func (c *AgentClient) ensureTunnel(ctx context.Context) error {
+	if c.started {
+		return nil
+	}
+
+	url := c.typed.CoreV1().RESTClient().Post().
+		Namespace(c.ns).
+		Resource("pods").
+		Name(c.podName).
+		SubResource("portforward").
+		URL()
+
+	transport, upgrader, err := spdy.RoundTripperFor(c.config)
+	if err != nil {
+		return fmt.Errorf("spdy transport: %w", err)
+	}
+	dialer := spdy.NewDialer(upgrader, &http.Client{Transport: transport}, "POST", url)
+
+	stopCh := make(chan struct{})
+	readyCh := make(chan struct{})
+
+	fw, err := portforward.New(dialer, []string{fmt.Sprintf("0:%d", c.port)}, stopCh, readyCh, io.Discard, io.Discard)
+	if err != nil {
+		return fmt.Errorf("create portforward: %w", err)
+	}
+
+	go func() {
+		if err := fw.ForwardPorts(); err != nil {
+			c.errCh <- err
+		}
+	}()
+
+	select {
+	case <-readyCh:
+		ports, err := fw.GetPorts()
+		if err != nil {
+			return fmt.Errorf("get forwarded ports: %w", err)
+		}
+		if len(ports) == 0 {
+			return fmt.Errorf("no forwarded ports")
+		}
+		c.localPort = int(ports[0].Local)
+		c.stopCh = stopCh
+		c.started = true
+		return nil
+	case err := <-c.errCh:
+		return fmt.Errorf("portforward: %w", err)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (c *AgentClient) doRequest(ctx context.Context, method, agentPath string, headers map[string]string, body io.Reader) (*http.Response, error) {
+	if err := c.ensureTunnel(ctx); err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d%s", c.localPort, agentPath), body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("agent request: %w", err)
+	}
+	return resp, nil
+}
+
+type FileEntry struct {
+	Name    string `json:"name"`
+	Size    int64  `json:"size"`
+	IsDir   bool   `json:"isDir"`
+	ModTime string `json:"modTime"`
+}
+
+type ListResponse struct {
+	Path    string      `json:"path"`
+	Entries []FileEntry `json:"entries"`
+}
+
+func (c *AgentClient) ListFiles(ctx context.Context, p string) (*ListResponse, error) {
+	resp, err := c.doRequest(ctx, http.MethodGet, "/api/files?path="+url.QueryEscape(p), nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("list files: %s %s", resp.Status, string(b))
+	}
+	var result ListResponse
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (c *AgentClient) CatFile(ctx context.Context, p string) ([]byte, error) {
+	resp, err := c.doRequest(ctx, http.MethodGet, "/api/files?path="+url.QueryEscape(p), nil, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if resp.StatusCode == http.StatusOK {
+		body, rerr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if rerr != nil {
+			return nil, rerr
+		}
+		var test ListResponse
+		if json.Unmarshal(body, &test) == nil {
+			return body, nil
+		}
+	}
+	resp.Body.Close()
+
+	resp2, err := c.doRequest(ctx, http.MethodGet, "/api/download?path="+url.QueryEscape(p), nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp2.Body)
+		return nil, fmt.Errorf("cat: %s %s", resp2.Status, string(b))
+	}
+	return io.ReadAll(resp2.Body)
+}
+
+func (c *AgentClient) DownloadFile(ctx context.Context, p string) ([]byte, string, error) {
+	resp, err := c.doRequest(ctx, http.MethodGet, "/api/download?path="+url.QueryEscape(p), nil, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return nil, "", fmt.Errorf("download: %s %s", resp.Status, string(b))
+	}
+	body, err := io.ReadAll(resp.Body)
+	disp := resp.Header.Get("Content-Disposition")
+	return body, disp, err
+}
+
+func (c *AgentClient) UploadFile(ctx context.Context, dir, localPath string) error {
+	f, err := os.Open(localPath)
+	if err != nil {
+		return fmt.Errorf("open local file: %w", err)
+	}
+	defer f.Close()
+
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	fw, err := w.CreateFormFile("file", f.Name())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(fw, f); err != nil {
+		return err
+	}
+	w.Close()
+
+	resp, err := c.doRequest(ctx, http.MethodPost, "/api/upload?path="+url.QueryEscape(dir),
+		map[string]string{"Content-Type": w.FormDataContentType()}, &buf)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("upload: %s %s", resp.Status, string(b))
+	}
+	return nil
+}
+
+func (c *AgentClient) WriteFile(ctx context.Context, p string, data []byte) error {
+	resp, err := c.doRequest(ctx, http.MethodPut, "/api/edit?path="+url.QueryEscape(p), nil, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("write: %s %s", resp.Status, string(b))
+	}
+	return nil
+}
+
+func (c *AgentClient) Close() {
+	if c.stopCh != nil {
+		close(c.stopCh)
+	}
+}

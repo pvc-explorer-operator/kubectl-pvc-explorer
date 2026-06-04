@@ -1,0 +1,134 @@
+package client
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	pvcv1 "github.com/pvc-explorer-operator/pvc-explorer/api/v1alpha1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+type K8sClient struct {
+	client.Client
+	typed  *kubernetes.Clientset
+	config *rest.Config
+}
+
+func NewK8s(cfg *rest.Config) (*K8sClient, error) {
+	c, err := client.New(cfg, client.Options{Scheme: Scheme})
+	if err != nil {
+		return nil, fmt.Errorf("create k8s client: %w", err)
+	}
+	typed, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create typed client: %w", err)
+	}
+	return &K8sClient{Client: c, typed: typed, config: cfg}, nil
+}
+
+func (c *K8sClient) ListExplorers(ctx context.Context, namespace string) ([]pvcv1.PVCExplorer, error) {
+	var list pvcv1.PVCExplorerList
+	opts := []client.ListOption{}
+	if namespace != "" {
+		opts = append(opts, client.InNamespace(namespace))
+	}
+	if err := c.List(ctx, &list, opts...); err != nil {
+		return nil, fmt.Errorf("list explorers: %w", err)
+	}
+	return list.Items, nil
+}
+
+func (c *K8sClient) GetExplorer(ctx context.Context, ns, name string) (*pvcv1.PVCExplorer, error) {
+	e := &pvcv1.PVCExplorer{}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, e); err != nil {
+		return nil, fmt.Errorf("get explorer %s/%s: %w", ns, name, err)
+	}
+	return e, nil
+}
+
+func (c *K8sClient) WakeExplorer(ctx context.Context, ns, name string) error {
+	e := &pvcv1.PVCExplorer{}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, e); err != nil {
+		return fmt.Errorf("get explorer %s/%s: %w", ns, name, err)
+	}
+
+	patch := client.MergeFrom(e.DeepCopy())
+	e.Spec.Mode = pvcv1.ExplorerModeDeployment
+	if e.Annotations == nil {
+		e.Annotations = map[string]string{}
+	}
+	return c.Patch(ctx, e, patch)
+}
+
+func (c *K8sClient) SleepExplorer(ctx context.Context, ns, name string) error {
+	e := &pvcv1.PVCExplorer{}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, e); err != nil {
+		return fmt.Errorf("get explorer %s/%s: %w", ns, name, err)
+	}
+
+	patch := client.MergeFrom(e.DeepCopy())
+	e.Spec.Mode = pvcv1.ExplorerModeScaledToZero
+	if e.Annotations != nil {
+		delete(e.Annotations, "pvcexplorer.io/idle-deadline")
+	}
+	return c.Patch(ctx, e, patch)
+}
+
+func (c *K8sClient) WaitRunning(ctx context.Context, ns, name string, timeout time.Duration) error {
+	deadline := time.After(timeout)
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+
+	for {
+		select {
+		case <-deadline:
+			return fmt.Errorf("timeout waiting for %s/%s to reach Running phase", ns, name)
+		case <-tick.C:
+			e, err := c.GetExplorer(ctx, ns, name)
+			if err != nil {
+				continue
+			}
+			switch e.Status.Phase {
+			case pvcv1.ExplorerPhaseRunning:
+				return nil
+			case pvcv1.ExplorerPhaseFailed:
+				return fmt.Errorf("explorer %s/%s entered Failed phase", ns, name)
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (c *K8sClient) GetAgentToken(ctx context.Context, ns, name string) (string, error) {
+	secret := &corev1.Secret{}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name + "-agent-token"}, secret); err != nil {
+		return "", fmt.Errorf("get agent token secret: %w", err)
+	}
+	token, ok := secret.Data["token"]
+	if !ok {
+		return "", fmt.Errorf("secret %s/%s has no 'token' key", ns, name+"-agent-token")
+	}
+	return string(token), nil
+}
+
+func (c *K8sClient) GetAgentPodName(ctx context.Context, ns, name string) (string, error) {
+	pods, err := c.typed.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{
+		LabelSelector: "app=" + name,
+	})
+	if err != nil {
+		return "", fmt.Errorf("list agent pods: %w", err)
+	}
+	for _, pod := range pods.Items {
+		if pod.Status.Phase == corev1.PodRunning {
+			return pod.Name, nil
+		}
+	}
+	return "", fmt.Errorf("no running agent pod found for %s/%s", ns, name)
+}

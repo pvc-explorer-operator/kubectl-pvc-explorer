@@ -1,0 +1,80 @@
+version: 2
+
+project_name: kubectl-pvc-explorer
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: kubectl-pvc-explorer
+    binary: kubectl-pvc
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X kubectl_pvc_explorer.version={{ .Version }}
+      - -X kubectl_pvc_explorer.commit={{ .Commit }}
+      - -X kubectl_pvc_explorer.date={{ .Date }}
+
+archives:
+  - id: kubectl-pvc-explorer
+    formats:
+      - tar.gz
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    files: []
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+signs:
+  - artifacts: checksum
+    args:
+      - sign-blob
+      - "--output-certificate=${certificate}"
+      - "--output-signature=${signature}"
+      - "${artifact}"
+    output: true
+
+krews:
+  - name: pvc
+    ids:
+      - kubectl-pvc-explorer
+    url_template: >-
+      https://github.com/pvc-explorer-operator/kubectl-pvc-explorer/releases/download/{{ .Tag }}/{{ .ArtifactName }}
+    homepage: https://github.com/pvc-explorer-operator/kubectl-pvc-explorer
+    description: >-
+      A kubectl plugin to browse and manage PersistentVolumeClaim contents
+      via the PVC Explorer operator. Supports listing, reading, copying,
+      and mounting PVC files directly from the CLI.
+    short_description: Browse and manage PVC contents
+    caveats: |
+      On macOS, the `mount` command requires macFUSE.
+      Install it from: https://github.com/macfuse/macfuse/wiki/Getting-Started
+    skip_upload: true
+
+homebrew_casks:
+  - name: kubectl-pvc
+    ids:
+      - kubectl-pvc-explorer
+    url:
+      template: >-
+        https://github.com/pvc-explorer-operator/kubectl-pvc-explorer/releases/download/{{ .Tag }}/{{ .ArtifactName }}
+    repository:
+      owner: pvc-explorer-operator
+      name: homebrew-tap
+    homepage: https://github.com/pvc-explorer-operator/kubectl-pvc-explorer
+    description: >-
+      A kubectl plugin to browse and manage PersistentVolumeClaim contents
+      via the PVC Explorer operator.
+    license: Apache-2.0
+    binaries:
+      - kubectl-pvc

@@ -1,0 +1,75 @@
+package kubectl_pvc_explorer
+
+import (
+	"fmt"
+	"os"
+	"sync"
+
+	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/client"
+	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/commands"
+	"github.com/spf13/cobra"
+	"k8s.io/client-go/tools/clientcmd"
+)
+
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+
+	k8sClient *client.K8sClient
+	k8sOnce   sync.Once
+	k8sErr    error
+)
+
+func getK8sClient() (*client.K8sClient, error) {
+	k8sOnce.Do(func() {
+		loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
+		configOverrides := &clientcmd.ConfigOverrides{}
+		kubeConfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, configOverrides)
+
+		restCfg, err := kubeConfig.ClientConfig()
+		if err != nil {
+			k8sErr = fmt.Errorf("kubeconfig: %w\n\nMake sure you have a valid kubeconfig ($KUBECONFIG or ~/.kube/config) and a running cluster", err)
+			return
+		}
+
+		c, err := client.NewK8s(restCfg)
+		if err != nil {
+			k8sErr = err
+			return
+		}
+		k8sClient = c
+	})
+	return k8sClient, k8sErr
+}
+
+func wrapK8s(f func(*client.K8sClient, *cobra.Command, []string) error) cobra.PositionalArgs {
+	return nil
+}
+
+var rootCmd = &cobra.Command{
+	Use:     "kubectl-pvc",
+	Version: version,
+	Short:   "A kubectl plugin to browse and manage PVC contents",
+	Long:    `A kubectl plugin that provides CLI access to PersistentVolumeClaim contents via the PVC Explorer operator.`,
+}
+
+func Execute() {
+	if err := rootCmd.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func init() {
+	rootCmd.PersistentFlags().StringP("namespace", "n", "", "Kubernetes namespace (default: $PVC_EXPLORER_NAMESPACE or 'default')")
+
+	rootCmd.AddCommand(commands.NewListCmd(getK8sClient))
+	rootCmd.AddCommand(commands.NewWakeCmd(getK8sClient))
+	rootCmd.AddCommand(commands.NewSleepCmd(getK8sClient))
+	rootCmd.AddCommand(commands.NewLsCmd(getK8sClient))
+	rootCmd.AddCommand(commands.NewCatCmd(getK8sClient))
+	rootCmd.AddCommand(commands.NewCpCmd(getK8sClient))
+	rootCmd.AddCommand(commands.NewExecCmd(getK8sClient))
+	rootCmd.AddCommand(commands.NewMountCmd(getK8sClient))
+}

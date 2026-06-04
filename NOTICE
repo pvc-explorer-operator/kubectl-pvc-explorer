@@ -1,0 +1,12 @@
+kubectl-pvc-explorer
+
+Copyright 2024-2026 Contributors
+
+Licensed under the Apache License, Version 2.0 (the "License").
+See LICENSE file for details.
+
+Third-party license notices are available in the dependencies listed in:
+- go.mod (Go dependencies)
+
+To view all third-party licenses:
+  go-licenses csv ./...
