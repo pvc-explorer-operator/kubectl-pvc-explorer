@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 
 	"k8s.io/client-go/kubernetes"
@@ -307,6 +308,68 @@ func (c *AgentClient) GetSpace(ctx context.Context) (*SpaceInfo, error) {
 		return nil, fmt.Errorf("decode space: %w", err)
 	}
 	return &info, nil
+}
+
+// Chmod changes permissions on a file or directory using an octal mode
+// such as "755" or "0644".
+func (c *AgentClient) Chmod(ctx context.Context, p, mode string) error {
+	if p == "" {
+		return fmt.Errorf("path is required")
+	}
+	mode = strings.TrimSpace(mode)
+	if mode == "" {
+		return fmt.Errorf("mode is required")
+	}
+	parsed, err := strconv.ParseUint(mode, 8, 32)
+	if err != nil || parsed > 0o777 {
+		return fmt.Errorf("invalid mode %q (expected octal permissions, e.g. 755 or 0644)", mode)
+	}
+	payload, err := json.Marshal(struct {
+		Mode string `json:"mode"`
+	}{Mode: mode})
+	if err != nil {
+		return fmt.Errorf("encode chmod request: %w", err)
+	}
+	resp, err := c.doRequest(ctx, http.MethodPost, "/api/chmod?path="+url.QueryEscape(p),
+		map[string]string{"Content-Type": "application/json"}, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("chmod %q: %s", p, formatAgentError(resp.Status, b))
+	}
+	return nil
+}
+
+// Chown changes ownership of a file or directory. A gid of -1 leaves the
+// group unchanged.
+func (c *AgentClient) Chown(ctx context.Context, p string, uid, gid int) error {
+	if p == "" {
+		return fmt.Errorf("path is required")
+	}
+	if uid < 0 || gid < -1 {
+		return fmt.Errorf("invalid ownership: uid=%d gid=%d", uid, gid)
+	}
+	payload, err := json.Marshal(struct {
+		UID int `json:"uid"`
+		GID int `json:"gid"`
+	}{UID: uid, GID: gid})
+	if err != nil {
+		return fmt.Errorf("encode chown request: %w", err)
+	}
+	resp, err := c.doRequest(ctx, http.MethodPost, "/api/chown?path="+url.QueryEscape(p),
+		map[string]string{"Content-Type": "application/json"}, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("chown %q: %s", p, formatAgentError(resp.Status, b))
+	}
+	return nil
 }
 
 // Mkdir creates a directory (and missing parents) on the mounted PVC.
