@@ -239,3 +239,44 @@ func TestRenamePathRejectsInvalidPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestGetSpace(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected method: %s", r.Method)
+		}
+		if r.URL.Path != "/api/space" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("unexpected authorization: %q", r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"used":1073741824,"total":10737418240,"free":9663676416}`))
+	}))
+	defer srv.Close()
+
+	ac := testAgentClient(t, srv.URL)
+	info, err := ac.GetSpace(context.Background())
+	if err != nil {
+		t.Fatalf("GetSpace: %v", err)
+	}
+	if info.Used != 1073741824 || info.Total != 10737418240 || info.Free != 9663676416 {
+		t.Fatalf("unexpected space info: %+v", info)
+	}
+}
+
+func TestGetSpaceError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"internal error"}`))
+	}))
+	defer srv.Close()
+
+	ac := testAgentClient(t, srv.URL)
+	if _, err := ac.GetSpace(context.Background()); err == nil {
+		t.Fatal("expected error for non-200 response")
+	} else if !strings.Contains(err.Error(), "internal error") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}

@@ -248,6 +248,18 @@ Directories are deleted recursively.
 kubectl pvc mv my-pvc -n my-namespace /data/old.log /data/archive/old.log
 ```
 
+### Disk usage
+
+```bash
+# Human-readable usage (df is an alias for space)
+kubectl pvc space my-pvc -n my-namespace
+kubectl pvc df my-pvc -n my-namespace
+
+# Structured output (bytes)
+kubectl pvc space my-pvc -n my-namespace -o json
+kubectl pvc space my-pvc -n my-namespace -o yaml
+```
+
 ### Copy files
 
 Download from PVC:
