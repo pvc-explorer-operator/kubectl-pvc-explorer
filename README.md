@@ -84,6 +84,11 @@ kubectl pvc list
 kubectl pvc list -n my-namespace
 kubectl pvc list -A
 kubectl pvc list --all-namespaces
+
+# Structured / detailed output
+kubectl pvc list -o wide
+kubectl pvc list -o json
+kubectl pvc list -o yaml
 ```
 
 ### Create a PVCExplorer
@@ -120,6 +125,11 @@ kubectl pvc ls my-pvc -n my-namespace
 
 # List specific path
 kubectl pvc ls my-pvc -n my-namespace /data/logs
+
+# Structured / detailed output
+kubectl pvc ls my-pvc -n my-namespace /data/logs -o wide
+kubectl pvc ls my-pvc -n my-namespace /data/logs -o json
+kubectl pvc ls my-pvc -n my-namespace /data/logs -o yaml
 
 # Display file contents
 kubectl pvc cat my-pvc -n my-namespace /data/config.yaml
