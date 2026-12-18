@@ -260,6 +260,13 @@ kubectl pvc space my-pvc -n my-namespace -o json
 kubectl pvc space my-pvc -n my-namespace -o yaml
 ```
 
+### Create directories
+
+```bash
+# Missing parent directories are created automatically
+kubectl pvc mkdir my-pvc -n my-namespace /data/new/dir
+```
+
 ### Copy files
 
 Download from PVC:

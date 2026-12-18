@@ -280,3 +280,66 @@ func TestGetSpaceError(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+func TestMkdir(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("unexpected method: %s", r.Method)
+		}
+		if r.URL.Path != "/api/mkdir" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if got := r.URL.Query().Get("path"); got != "/data/new/dir" {
+			t.Errorf("unexpected path query: %q", got)
+		}
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("unexpected authorization: %q", r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"created":"/data/new/dir"}`))
+	}))
+	defer srv.Close()
+
+	ac := testAgentClient(t, srv.URL)
+	if err := ac.Mkdir(context.Background(), "/data/new/dir"); err != nil {
+		t.Fatalf("Mkdir: %v", err)
+	}
+}
+
+func TestMkdirAgentErrors(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{"read-only", http.StatusForbidden, `{"error":"read-only mode"}`, "read-only mode"},
+		{"bad-path", http.StatusBadRequest, `{"error":"bad path"}`, "bad path"},
+		{"failed", http.StatusInternalServerError, `{"error":"mkdir failed"}`, "mkdir failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer srv.Close()
+
+			ac := testAgentClient(t, srv.URL)
+			err := ac.Mkdir(context.Background(), "/data/new")
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error %q does not contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestMkdirRejectsEmptyPath(t *testing.T) {
+	ac := &AgentClient{}
+	if err := ac.Mkdir(context.Background(), ""); err == nil {
+		t.Fatal("expected empty path to be rejected")
+	}
+}
