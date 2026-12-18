@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sort"
 	"time"
 
 	pvcv1 "github.com/pvc-explorer-operator/pvc-explorer/api/v1alpha1"
@@ -154,6 +155,56 @@ func (c *K8sClient) RestartAgent(ctx context.Context, ns, name string) (string, 
 		return "", fmt.Errorf("delete agent pod %s: %w", podName, err)
 	}
 	return podName, nil
+}
+
+// ListExplorerEvents returns events for the PVCExplorer and its agent pods,
+// ordered oldest first.
+func (c *K8sClient) ListExplorerEvents(ctx context.Context, ns, name string) ([]corev1.Event, error) {
+	pods, err := c.typed.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{
+		LabelSelector: "app=" + name,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list agent pods: %w", err)
+	}
+	podNames := make(map[string]struct{}, len(pods.Items))
+	for _, pod := range pods.Items {
+		podNames[pod.Name] = struct{}{}
+	}
+
+	events, err := c.typed.CoreV1().Events(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list events: %w", err)
+	}
+
+	filtered := make([]corev1.Event, 0)
+	for _, event := range events.Items {
+		switch event.InvolvedObject.Kind {
+		case "PVCExplorer":
+			if event.InvolvedObject.Name == name {
+				filtered = append(filtered, event)
+			}
+		case "Pod":
+			if _, ok := podNames[event.InvolvedObject.Name]; ok {
+				filtered = append(filtered, event)
+			}
+		}
+	}
+
+	sort.SliceStable(filtered, func(i, j int) bool {
+		return EventTimestamp(filtered[i]).Before(EventTimestamp(filtered[j]))
+	})
+	return filtered, nil
+}
+
+// EventTimestamp returns the best available timestamp for a Kubernetes event.
+func EventTimestamp(event corev1.Event) time.Time {
+	if !event.LastTimestamp.IsZero() {
+		return event.LastTimestamp.Time
+	}
+	if !event.EventTime.IsZero() {
+		return event.EventTime.Time
+	}
+	return event.CreationTimestamp.Time
 }
 
 type AgentLogsOptions struct {

@@ -183,6 +183,15 @@ kubectl pvc logs my-pvc -n my-namespace -f
 kubectl pvc logs my-pvc -n my-namespace --tail 100 --timestamps
 ```
 
+### Kubernetes events
+
+```bash
+# Show events for the PVCExplorer and its agent pods
+kubectl pvc events my-pvc -n my-namespace
+```
+
+Events are shown oldest first with last-seen age, type, reason, object, and message.
+
 ### Browse files
 
 ```bash
