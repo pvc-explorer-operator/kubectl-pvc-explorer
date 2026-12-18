@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"context"
 	"fmt"
 	"text/tabwriter"
 
@@ -30,12 +29,15 @@ func NewListCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				ns = resolveNamespace(cmd)
 			}
 
+			ctx, cancel := commandContext(cmd)
+			defer cancel()
+
 			k8s, err := getK8s()
 			if err != nil {
 				return err
 			}
 
-			explorers, err := k8s.ListExplorers(context.Background(), ns)
+			explorers, err := k8s.ListExplorers(ctx, ns)
 			if err != nil {
 				return err
 			}

@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/client"
@@ -22,8 +21,11 @@ func NewSleepCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				return err
 			}
 
-			fmt.Printf("Sleeping %s/%s... ", ns, name)
-			if err := k8s.SleepExplorer(context.Background(), ns, name); err != nil {
+			ctx, cancel := commandContext(cmd)
+			defer cancel()
+
+			fmt.Fprintf(cmd.OutOrStdout(), "Sleeping %s/%s... ", ns, name)
+			if err := k8s.SleepExplorer(ctx, ns, name); err != nil {
 				return fmt.Errorf("sleep: %w", err)
 			}
 			fmt.Println("done")

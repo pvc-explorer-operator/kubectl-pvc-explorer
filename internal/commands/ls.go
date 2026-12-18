@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"path"
@@ -29,18 +28,21 @@ func NewLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				p = args[1]
 			}
 
+			ctx, cancel := commandContext(cmd)
+			defer cancel()
+
 			k8s, err := getK8s()
 			if err != nil {
 				return err
 			}
 
-			ac, err := client.NewAgentClient(context.Background(), k8s, ns, name)
+			ac, err := client.NewAgentClient(ctx, k8s, ns, name)
 			if err != nil {
 				return err
 			}
 			defer ac.Close()
 
-			resp, err := ac.ListFiles(context.Background(), p)
+			resp, err := ac.ListFiles(ctx, p)
 			if err != nil {
 				return err
 			}

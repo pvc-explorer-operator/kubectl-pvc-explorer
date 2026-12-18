@@ -28,6 +28,9 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ns := resolveNamespace(cmd)
 
+			ctx, cancel := commandContext(cmd)
+			defer cancel()
+
 			k8s, err := getK8s()
 			if err != nil {
 				return err
@@ -44,9 +47,9 @@ Examples:
 			}
 
 			if allRemote {
-				return multiDownload(k8s, ns, sources, dst)
+				return multiDownload(ctx, k8s, ns, sources, dst)
 			}
-			return multiUpload(k8s, ns, sources, dst)
+			return multiUpload(ctx, k8s, ns, sources, dst)
 		},
 	}
 }
@@ -60,28 +63,28 @@ func parseRemote(s string) (name, path string) {
 	return parts[0], parts[1]
 }
 
-func multiDownload(k8s *client.K8sClient, ns string, sources []string, dst string) error {
+func multiDownload(ctx context.Context, k8s *client.K8sClient, ns string, sources []string, dst string) error {
 	for _, src := range sources {
 		if !isRemote(src) {
 			return fmt.Errorf("mixed source types: %q is not a remote path", src)
 		}
-		if err := download(k8s, ns, src, dst); err != nil {
+		if err := download(ctx, k8s, ns, src, dst); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func download(k8s *client.K8sClient, ns, src, dst string) error {
+func download(ctx context.Context, k8s *client.K8sClient, ns, src, dst string) error {
 	name, p := parseRemote(src)
 
-	ac, err := client.NewAgentClient(context.Background(), k8s, ns, name)
+	ac, err := client.NewAgentClient(ctx, k8s, ns, name)
 	if err != nil {
 		return err
 	}
 	defer ac.Close()
 
-	data, disp, err := ac.DownloadFile(context.Background(), p)
+	data, disp, err := ac.DownloadFile(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -104,7 +107,7 @@ func download(k8s *client.K8sClient, ns, src, dst string) error {
 	return nil
 }
 
-func multiUpload(k8s *client.K8sClient, ns string, sources []string, dst string) error {
+func multiUpload(ctx context.Context, k8s *client.K8sClient, ns string, sources []string, dst string) error {
 	name, p := "", "/"
 
 	if isRemote(dst) {
@@ -118,14 +121,14 @@ func multiUpload(k8s *client.K8sClient, ns string, sources []string, dst string)
 		if isRemote(src) {
 			return fmt.Errorf("mixed source types: %q is a remote path", src)
 		}
-		if err := upload(k8s, ns, src, name, p); err != nil {
+		if err := upload(ctx, k8s, ns, src, name, p); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func upload(k8s *client.K8sClient, ns, src, name, dir string) error {
+func upload(ctx context.Context, k8s *client.K8sClient, ns, src, name, dir string) error {
 	info, err := os.Stat(src)
 	if err != nil {
 		return fmt.Errorf("stat local file: %w", err)
@@ -134,13 +137,13 @@ func upload(k8s *client.K8sClient, ns, src, name, dir string) error {
 		return fmt.Errorf("directory upload not yet supported")
 	}
 
-	ac, err := client.NewAgentClient(context.Background(), k8s, ns, name)
+	ac, err := client.NewAgentClient(ctx, k8s, ns, name)
 	if err != nil {
 		return err
 	}
 	defer ac.Close()
 
-	if err := ac.UploadFile(context.Background(), dir, src); err != nil {
+	if err := ac.UploadFile(ctx, dir, src); err != nil {
 		return err
 	}
 	fmt.Printf("Uploaded %s -> %s:%s\n", src, name, dir)
