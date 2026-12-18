@@ -1,6 +1,7 @@
 package kubectl_pvc_explorer
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -56,6 +57,13 @@ var rootCmd = &cobra.Command{
 
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
+		var exitErr *commands.ExitCodeError
+		if errors.As(err, &exitErr) {
+			if exitErr.Error() != "" {
+				fmt.Fprintln(os.Stderr, exitErr)
+			}
+			os.Exit(exitErr.Code)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
