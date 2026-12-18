@@ -65,6 +65,7 @@ func init() {
 	rootCmd.PersistentFlags().StringP("namespace", "n", "", "Kubernetes namespace (default: $PVC_EXPLORER_NAMESPACE or 'default')")
 
 	rootCmd.AddCommand(commands.NewListCmd(getK8sClient))
+	rootCmd.AddCommand(commands.NewCreateCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewWakeCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewSleepCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewLsCmd(getK8sClient))

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	pvcv1 "github.com/pvc-explorer-operator/pvc-explorer/api/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -42,6 +42,13 @@ func (c *K8sClient) ListExplorers(ctx context.Context, namespace string) ([]pvcv
 		return nil, fmt.Errorf("list explorers: %w", err)
 	}
 	return list.Items, nil
+}
+
+func (c *K8sClient) CreateExplorer(ctx context.Context, e *pvcv1.PVCExplorer) error {
+	if err := c.Create(ctx, e); err != nil {
+		return fmt.Errorf("create explorer %s/%s: %w", e.Namespace, e.Name, err)
+	}
+	return nil
 }
 
 func (c *K8sClient) GetExplorer(ctx context.Context, ns, name string) (*pvcv1.PVCExplorer, error) {
