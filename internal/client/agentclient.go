@@ -309,6 +309,23 @@ func (c *AgentClient) GetSpace(ctx context.Context) (*SpaceInfo, error) {
 	return &info, nil
 }
 
+// Mkdir creates a directory (and missing parents) on the mounted PVC.
+func (c *AgentClient) Mkdir(ctx context.Context, p string) error {
+	if p == "" {
+		return fmt.Errorf("directory path is required")
+	}
+	resp, err := c.doRequest(ctx, http.MethodPost, "/api/mkdir?path="+url.QueryEscape(p), nil, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("mkdir %q: %s", p, formatAgentError(resp.Status, b))
+	}
+	return nil
+}
+
 // RemovePath deletes a file or directory (recursively) from the mounted PVC.
 func (c *AgentClient) RemovePath(ctx context.Context, p string) error {
 	if p == "" || path.Clean("/"+p) == "/" {
