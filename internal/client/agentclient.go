@@ -136,6 +136,34 @@ func (c *AgentClient) doRequest(ctx context.Context, method, agentPath string, h
 	return resp, nil
 }
 
+type AgentConfig struct {
+	ReadOnly  bool   `json:"readonly"`
+	ForceRW   bool   `json:"forceRW"`
+	PVCWatch  bool   `json:"pvcWatch"`
+	Cluster   string `json:"cluster"`
+	Namespace string `json:"namespace"`
+	PVC       string `json:"pvc"`
+	Pod       string `json:"pod"`
+	Version   string `json:"version"`
+}
+
+func (c *AgentClient) GetConfig(ctx context.Context) (*AgentConfig, error) {
+	resp, err := c.doRequest(ctx, http.MethodGet, "/api/config", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("get agent config: %s %s", resp.Status, string(b))
+	}
+	var cfg AgentConfig
+	if err := json.NewDecoder(resp.Body).Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("decode agent config: %w", err)
+	}
+	return &cfg, nil
+}
+
 type FileEntry struct {
 	Name    string `json:"name"`
 	Size    int64  `json:"size"`

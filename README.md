@@ -149,6 +149,18 @@ kubectl pvc wake my-pvc -n my-namespace --wait 2m
 kubectl pvc sleep my-pvc -n my-namespace
 ```
 
+### Inspect an explorer
+
+```bash
+# Show agent configuration
+kubectl pvc info my-pvc -n my-namespace
+kubectl pvc describe my-pvc -n my-namespace
+
+# Structured output
+kubectl pvc info my-pvc -n my-namespace -o json
+kubectl pvc info my-pvc -n my-namespace -o yaml
+```
+
 ### Browse files
 
 ```bash
