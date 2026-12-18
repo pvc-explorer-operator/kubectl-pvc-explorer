@@ -221,6 +221,13 @@ kubectl pvc ls my-pvc -n my-namespace /data/logs -o yaml
 
 # Display file contents
 kubectl pvc cat my-pvc -n my-namespace /data/config.yaml
+
+# Display the first or last 10 lines of a file
+kubectl pvc head my-pvc -n my-namespace /data/logs/app.log
+kubectl pvc tail my-pvc -n my-namespace /data/logs/app.log
+
+# Custom line count
+kubectl pvc tail my-pvc -n my-namespace /data/logs/app.log -n 50
 ```
 
 ### Copy files
