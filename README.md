@@ -149,6 +149,15 @@ kubectl pvc wake my-pvc -n my-namespace --wait 2m
 kubectl pvc sleep my-pvc -n my-namespace
 ```
 
+### Restart an agent
+
+```bash
+# Delete the running agent pod; the controller recreates it
+kubectl pvc restart my-pvc -n my-namespace
+```
+
+The explorer must be awake (`Running`). Use `wake` first if it is scaled to zero.
+
 ### Inspect an explorer
 
 ```bash
