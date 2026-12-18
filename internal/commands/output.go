@@ -22,14 +22,25 @@ func addOutputFlag(cmd *cobra.Command, usage string) {
 }
 
 func getOutputFormat(cmd *cobra.Command) (string, error) {
+	return parseOutputFormat(cmd, outputWide, outputJSON, outputYAML)
+}
+
+func getStructuredOutputFormat(cmd *cobra.Command) (string, error) {
+	return parseOutputFormat(cmd, outputJSON, outputYAML)
+}
+
+func parseOutputFormat(cmd *cobra.Command, allowed ...string) (string, error) {
 	format, _ := cmd.Flags().GetString("output")
 	format = strings.ToLower(strings.TrimSpace(format))
-	switch format {
-	case outputDefault, outputWide, outputJSON, outputYAML:
+	if format == outputDefault {
 		return format, nil
-	default:
-		return "", fmt.Errorf("unsupported output format %q (supported: wide, json, yaml)", format)
 	}
+	for _, a := range allowed {
+		if format == a {
+			return format, nil
+		}
+	}
+	return "", fmt.Errorf("unsupported output format %q (supported: %s)", format, strings.Join(allowed, ", "))
 }
 
 func writeJSON(w io.Writer, v any) error {
