@@ -84,6 +84,19 @@ kubectl pvc list
 kubectl pvc list -n my-namespace
 ```
 
+### Create a PVCExplorer
+
+```bash
+# Create an explorer for an existing PVC
+kubectl pvc create my-explorer --pvc my-pvc -n my-namespace
+
+# Preview the generated resource without creating it
+kubectl pvc create my-explorer --pvc my-pvc --dry-run -o yaml
+```
+
+Supported flags: `--pvc` (required), `--mode`, `--image`, `--port`, `--sub-path`,
+`--force-rw`, `--idle-timeout`, `--startup-timeout`, and `--label key=value` (repeatable).
+
 ### Wake / Sleep agents
 
 ```bash
