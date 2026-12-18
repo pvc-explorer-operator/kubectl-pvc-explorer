@@ -161,6 +161,19 @@ kubectl pvc info my-pvc -n my-namespace -o json
 kubectl pvc info my-pvc -n my-namespace -o yaml
 ```
 
+### Agent logs
+
+```bash
+# Show agent pod logs
+kubectl pvc logs my-pvc -n my-namespace
+
+# Follow logs
+kubectl pvc logs my-pvc -n my-namespace -f
+
+# Last 100 lines with timestamps
+kubectl pvc logs my-pvc -n my-namespace --tail 100 --timestamps
+```
+
 ### Browse files
 
 ```bash

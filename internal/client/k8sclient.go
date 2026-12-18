@@ -19,7 +19,7 @@ import (
 
 type K8sClient struct {
 	client.Client
-	typed  *kubernetes.Clientset
+	typed  kubernetes.Interface
 	config *rest.Config
 }
 
@@ -141,6 +141,36 @@ func (c *K8sClient) GetAgentPodName(ctx context.Context, ns, name string) (strin
 		}
 	}
 	return "", fmt.Errorf("no running agent pod found for %s/%s", ns, name)
+}
+
+type AgentLogsOptions struct {
+	Follow     bool
+	Timestamps bool
+	TailLines  *int64
+}
+
+func (c *K8sClient) StreamAgentLogs(ctx context.Context, ns, name string, opts AgentLogsOptions, out io.Writer) error {
+	podName, err := c.GetAgentPodName(ctx, ns, name)
+	if err != nil {
+		return err
+	}
+
+	podOpts := &corev1.PodLogOptions{
+		Container:  "agent",
+		Follow:     opts.Follow,
+		Timestamps: opts.Timestamps,
+		TailLines:  opts.TailLines,
+	}
+	stream, err := c.typed.CoreV1().Pods(ns).GetLogs(podName, podOpts).Stream(ctx)
+	if err != nil {
+		return fmt.Errorf("get agent logs: %w", err)
+	}
+	defer stream.Close()
+
+	if _, err := io.Copy(out, stream); err != nil {
+		return fmt.Errorf("stream agent logs: %w", err)
+	}
+	return nil
 }
 
 type ExecOptions struct {
