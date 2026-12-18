@@ -22,15 +22,23 @@ var (
 	k8sErr    error
 )
 
+func newKubeConfig(kubeconfigPath string) clientcmd.ClientConfig {
+	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
+	if kubeconfigPath != "" {
+		loadingRules.ExplicitPath = kubeconfigPath
+	}
+	configOverrides := &clientcmd.ConfigOverrides{}
+	return clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, configOverrides)
+}
+
 func getK8sClient() (*client.K8sClient, error) {
 	k8sOnce.Do(func() {
-		loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
-		configOverrides := &clientcmd.ConfigOverrides{}
-		kubeConfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, configOverrides)
+		kubeconfigPath, _ := rootCmd.PersistentFlags().GetString("kubeconfig")
+		kubeConfig := newKubeConfig(kubeconfigPath)
 
 		restCfg, err := kubeConfig.ClientConfig()
 		if err != nil {
-			k8sErr = fmt.Errorf("kubeconfig: %w\n\nMake sure you have a valid kubeconfig ($KUBECONFIG or ~/.kube/config) and a running cluster", err)
+			k8sErr = fmt.Errorf("kubeconfig: %w\n\nMake sure you have a valid kubeconfig (--kubeconfig, $KUBECONFIG, or ~/.kube/config) and a running cluster", err)
 			return
 		}
 
@@ -78,6 +86,7 @@ func Execute() {
 
 func init() {
 	rootCmd.PersistentFlags().StringP("namespace", "n", "", "Kubernetes namespace (default: $PVC_EXPLORER_NAMESPACE or 'default')")
+	rootCmd.PersistentFlags().String("kubeconfig", "", "Path to kubeconfig file (default: $KUBECONFIG or ~/.kube/config)")
 	rootCmd.PersistentFlags().Duration("timeout", 0, "Timeout for Kubernetes API and agent requests (e.g. 30s; 0 = no timeout)")
 
 	rootCmd.AddCommand(commands.NewListCmd(getK8sClient))
