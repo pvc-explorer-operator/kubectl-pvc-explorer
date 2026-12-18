@@ -192,6 +192,19 @@ kubectl pvc events my-pvc -n my-namespace
 
 Events are shown oldest first with last-seen age, type, reason, object, and message.
 
+### Delete an explorer
+
+```bash
+# Prompts for confirmation before deleting
+kubectl pvc delete my-pvc -n my-namespace
+
+# Skip the confirmation prompt
+kubectl pvc delete my-pvc -n my-namespace --yes
+```
+
+The controller garbage-collects the explorer's agent deployment, pods, service,
+and token secret.
+
 ### Browse files
 
 ```bash

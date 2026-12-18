@@ -7,11 +7,14 @@ import (
 	"testing"
 	"time"
 
+	pvcv1 "github.com/pvc-explorer-operator/pvc-explorer/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	crfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestStreamAgentLogs(t *testing.T) {
@@ -194,5 +197,30 @@ func TestListExplorerEventsExplorerOnly(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].Name != "explorer-event" {
 		t.Fatalf("unexpected events: %+v", events)
+	}
+}
+
+func TestDeleteExplorer(t *testing.T) {
+	explorer := &pvcv1.PVCExplorer{
+		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "demo"},
+	}
+	fakeClient := crfake.NewClientBuilder().WithScheme(Scheme).WithObjects(explorer).Build()
+	c := &K8sClient{Client: fakeClient}
+
+	if err := c.DeleteExplorer(context.Background(), "demo", "demo"); err != nil {
+		t.Fatalf("DeleteExplorer: %v", err)
+	}
+	err := fakeClient.Get(context.Background(), types.NamespacedName{Namespace: "demo", Name: "demo"}, &pvcv1.PVCExplorer{})
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("expected explorer to be deleted, got %v", err)
+	}
+}
+
+func TestDeleteExplorerNotFound(t *testing.T) {
+	fakeClient := crfake.NewClientBuilder().WithScheme(Scheme).Build()
+	c := &K8sClient{Client: fakeClient}
+
+	if err := c.DeleteExplorer(context.Background(), "demo", "missing"); err == nil {
+		t.Fatal("expected error when explorer does not exist")
 	}
 }

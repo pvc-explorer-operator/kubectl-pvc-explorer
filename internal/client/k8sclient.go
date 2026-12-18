@@ -55,6 +55,18 @@ func (c *K8sClient) CreateExplorer(ctx context.Context, e *pvcv1.PVCExplorer) er
 	return nil
 }
 
+// DeleteExplorer deletes a PVCExplorer custom resource. The controller
+// garbage-collects its dependent resources.
+func (c *K8sClient) DeleteExplorer(ctx context.Context, ns, name string) error {
+	e := &pvcv1.PVCExplorer{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name},
+	}
+	if err := c.Delete(ctx, e); err != nil {
+		return fmt.Errorf("delete explorer %s/%s: %w", ns, name, err)
+	}
+	return nil
+}
+
 func (c *K8sClient) GetExplorer(ctx context.Context, ns, name string) (*pvcv1.PVCExplorer, error) {
 	e := &pvcv1.PVCExplorer{}
 	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, e); err != nil {
