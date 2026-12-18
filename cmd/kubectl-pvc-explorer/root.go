@@ -145,4 +145,6 @@ func init() {
 	rootCmd.AddCommand(commands.NewRestartCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewEventsCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewDeleteCmd(getK8sClient))
+	rootCmd.AddCommand(commands.NewHeadCmd(getK8sClient))
+	rootCmd.AddCommand(commands.NewTailCmd(getK8sClient))
 }
