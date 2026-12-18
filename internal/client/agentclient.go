@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
+	"strings"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -281,6 +283,38 @@ func (c *AgentClient) WriteFile(ctx context.Context, p string, data []byte) erro
 		return fmt.Errorf("write: %s %s", resp.Status, string(b))
 	}
 	return nil
+}
+
+// RemovePath deletes a file or directory (recursively) from the mounted PVC.
+func (c *AgentClient) RemovePath(ctx context.Context, p string) error {
+	if p == "" || path.Clean("/"+p) == "/" {
+		return fmt.Errorf("refusing to delete root path %q", p)
+	}
+	resp, err := c.doRequest(ctx, http.MethodDelete, "/api/files?path="+url.QueryEscape(p), nil, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("delete %q: %s", p, formatAgentError(resp.Status, b))
+	}
+	return nil
+}
+
+// formatAgentError extracts the agent's JSON error message when present.
+func formatAgentError(status string, body []byte) string {
+	msg := strings.TrimSpace(string(body))
+	var payload struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &payload) == nil && payload.Error != "" {
+		msg = payload.Error
+	}
+	if msg == "" {
+		return status
+	}
+	return fmt.Sprintf("%s: %s", status, msg)
 }
 
 func (c *AgentClient) Close() {

@@ -60,7 +60,11 @@ interactively; pass --yes to skip the prompt.`,
 }
 
 func confirmDeletion(in io.Reader, out io.Writer, ns, name string) (bool, error) {
-	fmt.Fprintf(out, "Delete PVCExplorer %s/%s? (y/N): ", ns, name)
+	return confirmAction(in, out, fmt.Sprintf("Delete PVCExplorer %s/%s? (y/N): ", ns, name))
+}
+
+func confirmAction(in io.Reader, out io.Writer, prompt string) (bool, error) {
+	fmt.Fprint(out, prompt)
 	scanner := bufio.NewScanner(in)
 	if !scanner.Scan() {
 		if err := scanner.Err(); err != nil {

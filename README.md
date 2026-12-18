@@ -230,6 +230,18 @@ kubectl pvc tail my-pvc -n my-namespace /data/logs/app.log
 kubectl pvc tail my-pvc -n my-namespace /data/logs/app.log -n 50
 ```
 
+### Delete files
+
+```bash
+# Delete a file (prompts for confirmation)
+kubectl pvc rm my-pvc -n my-namespace /data/old.log
+
+# Skip the confirmation prompt
+kubectl pvc rm my-pvc -n my-namespace /data/old.log --yes
+```
+
+Directories are deleted recursively.
+
 ### Copy files
 
 Download from PVC:
