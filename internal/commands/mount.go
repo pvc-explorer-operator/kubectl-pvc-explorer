@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"os/signal"
@@ -11,9 +10,9 @@ import (
 
 	"github.com/hanwen/go-fuse/v2/fuse/nodefs"
 	"github.com/hanwen/go-fuse/v2/fuse/pathfs"
-	pvcv1 "github.com/pvc-explorer-operator/pvc-explorer/api/v1alpha1"
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/client"
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/pvcfs"
+	pvcv1 "github.com/pvc-explorer-operator/pvc-explorer/api/v1alpha1"
 	"github.com/spf13/cobra"
 )
 
@@ -49,7 +48,10 @@ Examples:
 				return err
 			}
 
-			e, err := k8s.GetExplorer(context.Background(), ns, name)
+			ctx, cancel := commandContext(cmd)
+			defer cancel()
+
+			e, err := k8s.GetExplorer(ctx, ns, name)
 			if err != nil {
 				return err
 			}
@@ -59,7 +61,7 @@ Examples:
 				fmt.Println("   mounted read-only")
 			}
 
-			ac, err := client.NewAgentClient(context.Background(), k8s, ns, name)
+			ac, err := client.NewAgentClient(ctx, k8s, ns, name)
 			if err != nil {
 				return err
 			}
@@ -69,7 +71,8 @@ Examples:
 				return fmt.Errorf("create mountpoint: %w", err)
 			}
 
-			pfs := pathfs.NewPathNodeFs(pvcfs.New(ac, readonly), nil)
+			timeout, _ := cmd.Flags().GetDuration(timeoutFlag)
+			pfs := pathfs.NewPathNodeFs(pvcfs.New(ac, readonly, timeout), nil)
 
 			server, _, err := nodefs.MountRoot(mountpoint, pfs.Root(), &nodefs.Options{})
 			if err != nil {

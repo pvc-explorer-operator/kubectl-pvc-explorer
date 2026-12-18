@@ -53,6 +53,13 @@ var rootCmd = &cobra.Command{
 	Version: version,
 	Short:   "A kubectl plugin to browse and manage PVC contents",
 	Long:    `A kubectl plugin that provides CLI access to PersistentVolumeClaim contents via the PVC Explorer operator.`,
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		timeout, _ := cmd.Flags().GetDuration("timeout")
+		if timeout < 0 {
+			return fmt.Errorf("--timeout must be non-negative, got %s", timeout)
+		}
+		return nil
+	},
 }
 
 func Execute() {
@@ -71,6 +78,7 @@ func Execute() {
 
 func init() {
 	rootCmd.PersistentFlags().StringP("namespace", "n", "", "Kubernetes namespace (default: $PVC_EXPLORER_NAMESPACE or 'default')")
+	rootCmd.PersistentFlags().Duration("timeout", 0, "Timeout for Kubernetes API and agent requests (e.g. 30s; 0 = no timeout)")
 
 	rootCmd.AddCommand(commands.NewListCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewCreateCmd(getK8sClient))

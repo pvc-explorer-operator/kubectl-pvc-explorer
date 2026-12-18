@@ -16,14 +16,23 @@ type PvcFs struct {
 	pathfs.FileSystem
 	client   *client.AgentClient
 	readonly bool
+	timeout  time.Duration
 }
 
-func New(client *client.AgentClient, readonly bool) *PvcFs {
+func New(client *client.AgentClient, readonly bool, timeout time.Duration) *PvcFs {
 	return &PvcFs{
 		FileSystem: pathfs.NewDefaultFileSystem(),
 		client:     client,
 		readonly:   readonly,
+		timeout:    timeout,
 	}
+}
+
+func (fs *PvcFs) callContext() (context.Context, context.CancelFunc) {
+	if fs.timeout <= 0 {
+		return context.Background(), func() {}
+	}
+	return context.WithTimeout(context.Background(), fs.timeout)
 }
 
 func (fs *PvcFs) String() string {
@@ -45,7 +54,7 @@ func (fs *PvcFs) GetAttr(name string, ctx *fuse.Context) (*fuse.Attr, fuse.Statu
 		agentPath = "/"
 	}
 
-	entries, err := fs.client.ListFiles(context.Background(), agentPath)
+	entries, err := fs.listFiles(agentPath)
 	if err != nil {
 		return nil, fuse.ENOENT
 	}
@@ -78,7 +87,7 @@ func (fs *PvcFs) OpenDir(name string, ctx *fuse.Context) ([]fuse.DirEntry, fuse.
 		agentPath = "/"
 	}
 
-	entries, err := fs.client.ListFiles(context.Background(), agentPath)
+	entries, err := fs.listFiles(agentPath)
 	if err != nil {
 		return nil, fuse.ENOENT
 	}
@@ -95,6 +104,12 @@ func (fs *PvcFs) OpenDir(name string, ctx *fuse.Context) ([]fuse.DirEntry, fuse.
 		})
 	}
 	return result, fuse.OK
+}
+
+func (fs *PvcFs) listFiles(agentPath string) (*client.ListResponse, error) {
+	ctx, cancel := fs.callContext()
+	defer cancel()
+	return fs.client.ListFiles(ctx, agentPath)
 }
 
 func (fs *PvcFs) Open(name string, flags uint32, ctx *fuse.Context) (nodefs.File, fuse.Status) {
@@ -126,13 +141,15 @@ type pvcFile struct {
 	err  error
 }
 
-func (f *pvcFile) SetInode(*nodefs.Inode)       {}
-func (f *pvcFile) InnerFile() nodefs.File        { return nil }
-func (f *pvcFile) String() string                { return "pvcFile:" + f.path }
+func (f *pvcFile) SetInode(*nodefs.Inode) {}
+func (f *pvcFile) InnerFile() nodefs.File { return nil }
+func (f *pvcFile) String() string         { return "pvcFile:" + f.path }
 
 func (f *pvcFile) Read(dest []byte, off int64) (fuse.ReadResult, fuse.Status) {
 	f.once.Do(func() {
-		f.data, _, f.err = f.fs.client.DownloadFile(context.Background(), f.path)
+		ctx, cancel := f.fs.callContext()
+		defer cancel()
+		f.data, _, f.err = f.fs.client.DownloadFile(ctx, f.path)
 	})
 	if f.err != nil {
 		return nil, fuse.EIO
@@ -163,13 +180,13 @@ func (f *pvcFile) Truncate(size uint64) fuse.Status {
 	return fuse.ENOSYS
 }
 
-func (f *pvcFile) Flush() fuse.Status                          { return fuse.OK }
-func (f *pvcFile) Release()                                    { f.data = nil }
-func (f *pvcFile) Fsync(flags int) fuse.Status                  { return fuse.OK }
-func (f *pvcFile) GetAttr(out *fuse.Attr) fuse.Status          { return fuse.ENOSYS }
-func (f *pvcFile) Chown(uid uint32, gid uint32) fuse.Status    { return fuse.ENOSYS }
-func (f *pvcFile) Chmod(perms uint32) fuse.Status              { return fuse.ENOSYS }
-func (f *pvcFile) Utimens(atime *time.Time, mtime *time.Time) fuse.Status { return fuse.ENOSYS }
+func (f *pvcFile) Flush() fuse.Status                                        { return fuse.OK }
+func (f *pvcFile) Release()                                                  { f.data = nil }
+func (f *pvcFile) Fsync(flags int) fuse.Status                               { return fuse.OK }
+func (f *pvcFile) GetAttr(out *fuse.Attr) fuse.Status                        { return fuse.ENOSYS }
+func (f *pvcFile) Chown(uid uint32, gid uint32) fuse.Status                  { return fuse.ENOSYS }
+func (f *pvcFile) Chmod(perms uint32) fuse.Status                            { return fuse.ENOSYS }
+func (f *pvcFile) Utimens(atime *time.Time, mtime *time.Time) fuse.Status    { return fuse.ENOSYS }
 func (f *pvcFile) Allocate(off uint64, size uint64, mode uint32) fuse.Status { return fuse.ENOSYS }
 func (f *pvcFile) GetLk(owner uint64, lk *fuse.FileLock, flags uint32, out *fuse.FileLock) fuse.Status {
 	return fuse.ENOSYS

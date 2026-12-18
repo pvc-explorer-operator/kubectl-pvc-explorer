@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -86,12 +85,15 @@ func NewCreateCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				return fmt.Errorf("unsupported output format %q (supported: yaml, json)", output)
 			}
 
+			ctx, cancel := commandContext(cmd)
+			defer cancel()
+
 			if !dryRun {
 				k8s, err := getK8s()
 				if err != nil {
 					return err
 				}
-				if err := k8s.CreateExplorer(context.Background(), explorer); err != nil {
+				if err := k8s.CreateExplorer(ctx, explorer); err != nil {
 					return err
 				}
 			}

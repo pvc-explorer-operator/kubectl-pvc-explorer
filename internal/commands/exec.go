@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -117,7 +116,10 @@ func NewExecCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				opts.TerminalSizeQueue = sizeQueue
 			}
 
-			if err := k8s.ExecInAgent(context.Background(), ns, name, opts); err != nil {
+			ctx, cancel := commandContext(cmd)
+			defer cancel()
+
+			if err := k8s.ExecInAgent(ctx, ns, name, opts); err != nil {
 				if exitErr, ok := newExitCodeError(err); ok {
 					if exitErr == nil {
 						return nil
