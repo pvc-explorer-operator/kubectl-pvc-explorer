@@ -285,6 +285,30 @@ func (c *AgentClient) WriteFile(ctx context.Context, p string, data []byte) erro
 	return nil
 }
 
+// SpaceInfo reports disk space usage for the mounted PVC in bytes.
+type SpaceInfo struct {
+	Used  uint64 `json:"used"`
+	Total uint64 `json:"total"`
+	Free  uint64 `json:"free"`
+}
+
+func (c *AgentClient) GetSpace(ctx context.Context) (*SpaceInfo, error) {
+	resp, err := c.doRequest(ctx, http.MethodGet, "/api/space", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("get space: %s", formatAgentError(resp.Status, b))
+	}
+	var info SpaceInfo
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		return nil, fmt.Errorf("decode space: %w", err)
+	}
+	return &info, nil
+}
+
 // RemovePath deletes a file or directory (recursively) from the mounted PVC.
 func (c *AgentClient) RemovePath(ctx context.Context, p string) error {
 	if p == "" || path.Clean("/"+p) == "/" {
