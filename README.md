@@ -145,6 +145,9 @@ kubectl pvc cp config/samples/* my-pvc -n demo
 ```bash
 kubectl pvc exec my-pvc -n my-namespace -- bash
 kubectl pvc exec my-pvc -n my-namespace -- ls -la /data
+
+# Non-interactive (no TTY), suitable for scripts
+kubectl pvc exec my-pvc -n my-namespace --command "ls -la /data"
 ```
 
 ### Mount via FUSE (experimental)
