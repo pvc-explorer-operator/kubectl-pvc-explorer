@@ -85,7 +85,10 @@ func NewCreateCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				return fmt.Errorf("unsupported output format %q (supported: yaml, json)", output)
 			}
 
-			ctx, cancel := commandContext(cmd)
+			ctx, cancel, err := commandContext(cmd)
+			if err != nil {
+				return err
+			}
 			defer cancel()
 
 			if !dryRun {

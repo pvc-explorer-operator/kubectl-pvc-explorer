@@ -26,7 +26,10 @@ func NewWakeCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				return err
 			}
 
-			baseCtx, cancel := commandContext(cmd)
+			baseCtx, cancel, err := commandContext(cmd)
+			if err != nil {
+				return err
+			}
 			defer cancel()
 
 			ctx, stop := signal.NotifyContext(

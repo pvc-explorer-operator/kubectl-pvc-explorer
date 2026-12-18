@@ -28,7 +28,10 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ns := resolveNamespace(cmd)
 
-			ctx, cancel := commandContext(cmd)
+			ctx, cancel, err := commandContext(cmd)
+			if err != nil {
+				return err
+			}
 			defer cancel()
 
 			k8s, err := getK8s()

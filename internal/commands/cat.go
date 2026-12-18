@@ -17,7 +17,10 @@ func NewCatCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 			name := args[0]
 			p := args[1]
 
-			ctx, cancel := commandContext(cmd)
+			ctx, cancel, err := commandContext(cmd)
+			if err != nil {
+				return err
+			}
 			defer cancel()
 
 			k8s, err := getK8s()

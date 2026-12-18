@@ -8,6 +8,7 @@ import (
 
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/client"
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/commands"
+	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/config"
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -20,7 +21,29 @@ var (
 	k8sClient *client.K8sClient
 	k8sOnce   sync.Once
 	k8sErr    error
+
+	appConfig = &config.Config{}
 )
+
+func resolveKubeconfigPath(flagPath string, cfg *config.Config) string {
+	if flagPath != "" {
+		return flagPath
+	}
+	if cfg != nil {
+		return cfg.Kubeconfig
+	}
+	return ""
+}
+
+func resolveContextName(flagContext string, cfg *config.Config) string {
+	if flagContext != "" {
+		return flagContext
+	}
+	if cfg != nil {
+		return cfg.Context
+	}
+	return ""
+}
 
 func newKubeConfig(kubeconfigPath, contextName string) clientcmd.ClientConfig {
 	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
@@ -36,13 +59,15 @@ func newKubeConfig(kubeconfigPath, contextName string) clientcmd.ClientConfig {
 
 func getK8sClient() (*client.K8sClient, error) {
 	k8sOnce.Do(func() {
-		kubeconfigPath, _ := rootCmd.PersistentFlags().GetString("kubeconfig")
-		contextName, _ := rootCmd.PersistentFlags().GetString("context")
+		kubeconfigFlag, _ := rootCmd.PersistentFlags().GetString("kubeconfig")
+		contextFlag, _ := rootCmd.PersistentFlags().GetString("context")
+		kubeconfigPath := resolveKubeconfigPath(kubeconfigFlag, appConfig)
+		contextName := resolveContextName(contextFlag, appConfig)
 		kubeConfig := newKubeConfig(kubeconfigPath, contextName)
 
 		restCfg, err := kubeConfig.ClientConfig()
 		if err != nil {
-			k8sErr = fmt.Errorf("kubeconfig: %w\n\nMake sure you have a valid kubeconfig (--kubeconfig, --context, $KUBECONFIG, or ~/.kube/config) and a running cluster", err)
+			k8sErr = fmt.Errorf("kubeconfig: %w\n\nMake sure you have a valid kubeconfig (--kubeconfig, --context, $KUBECONFIG, ~/.kubectl-pvc.yaml, or ~/.kube/config) and a running cluster", err)
 			return
 		}
 
@@ -66,6 +91,17 @@ var rootCmd = &cobra.Command{
 	Short:   "A kubectl plugin to browse and manage PVC contents",
 	Long:    `A kubectl plugin that provides CLI access to PersistentVolumeClaim contents via the PVC Explorer operator.`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		configPath, _ := cmd.Flags().GetString("config")
+		cfg, err := config.Load(configPath)
+		if err != nil {
+			return fmt.Errorf("load config: %w", err)
+		}
+		if _, err := cfg.ParseTimeout(); err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
+		appConfig = cfg
+		cmd.SetContext(config.WithContext(cmd.Context(), cfg))
+
 		timeout, _ := cmd.Flags().GetDuration("timeout")
 		if timeout < 0 {
 			return fmt.Errorf("--timeout must be non-negative, got %s", timeout)
@@ -89,8 +125,9 @@ func Execute() {
 }
 
 func init() {
-	rootCmd.PersistentFlags().StringP("namespace", "n", "", "Kubernetes namespace (default: $PVC_EXPLORER_NAMESPACE or 'default')")
-	rootCmd.PersistentFlags().String("kubeconfig", "", "Path to kubeconfig file (default: $KUBECONFIG or ~/.kube/config)")
+	rootCmd.PersistentFlags().StringP("namespace", "n", "", "Kubernetes namespace (default: $PVC_EXPLORER_NAMESPACE, config, or 'default')")
+	rootCmd.PersistentFlags().String("config", "", "Path to config file (default: $PVC_EXPLORER_CONFIG or ~/.kubectl-pvc.yaml)")
+	rootCmd.PersistentFlags().String("kubeconfig", "", "Path to kubeconfig file (default: config, $KUBECONFIG, or ~/.kube/config)")
 	rootCmd.PersistentFlags().String("context", "", "Kubeconfig context to use (default: current-context)")
 	rootCmd.PersistentFlags().Duration("timeout", 0, "Timeout for Kubernetes API and agent requests (e.g. 30s; 0 = no timeout)")
 

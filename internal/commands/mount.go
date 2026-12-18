@@ -48,7 +48,10 @@ Examples:
 				return err
 			}
 
-			ctx, cancel := commandContext(cmd)
+			ctx, cancel, err := commandContext(cmd)
+			if err != nil {
+				return err
+			}
 			defer cancel()
 
 			e, err := k8s.GetExplorer(ctx, ns, name)

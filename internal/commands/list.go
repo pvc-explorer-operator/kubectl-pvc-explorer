@@ -29,7 +29,10 @@ func NewListCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				ns = resolveNamespace(cmd)
 			}
 
-			ctx, cancel := commandContext(cmd)
+			ctx, cancel, err := commandContext(cmd)
+			if err != nil {
+				return err
+			}
 			defer cancel()
 
 			k8s, err := getK8s()

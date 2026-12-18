@@ -85,9 +85,29 @@ kubectl pvc list -n my-namespace --kubeconfig /path/to/kubeconfig --context stag
 
 # Apply a 30s deadline to Kubernetes API and agent requests
 kubectl pvc list -n my-namespace --timeout 30s
+
+# Load defaults from a specific config file
+kubectl pvc list --config /path/to/config.yaml
 ```
 
 `--timeout` defaults to `0` (no timeout). These flags are available on every command.
+
+### Config file
+
+Persistent defaults can be stored in `~/.kubectl-pvc.yaml` (or the path from
+`--config` / `$PVC_EXPLORER_CONFIG`):
+
+```yaml
+namespace: demo
+kubeconfig: /path/to/kubeconfig
+context: staging
+timeout: 30s
+verbose: true
+```
+
+Config file path precedence: `--config` > `$PVC_EXPLORER_CONFIG` > `~/.kubectl-pvc.yaml`.
+Namespace precedence: `--namespace` flag > `$PVC_EXPLORER_NAMESPACE` > config > `default`.
+Kubeconfig precedence: `--kubeconfig` flag > config > `$KUBECONFIG` > default.
 
 ### List all PVCExplorers
 
@@ -197,6 +217,7 @@ automatically.
 | Variable | Description |
 |---|---|
 | `$PVC_EXPLORER_NAMESPACE` | Default namespace (falls back to `default`) |
+| `$PVC_EXPLORER_CONFIG` | Path to config file (defaults to `~/.kubectl-pvc.yaml`) |
 | `$KUBECONFIG` | Path to kubeconfig (uses default if unset) |
 
 ## Release Process
