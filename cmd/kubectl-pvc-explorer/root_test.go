@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/config"
 )
 
 func TestTimeoutPersistentFlag(t *testing.T) {
@@ -58,6 +60,16 @@ func TestContextPersistentFlag(t *testing.T) {
 	}
 	if f.DefValue != "" {
 		t.Fatalf("expected empty default context, got %q", f.DefValue)
+	}
+}
+
+func TestConfigPersistentFlag(t *testing.T) {
+	f := rootCmd.PersistentFlags().Lookup("config")
+	if f == nil {
+		t.Fatal("expected --config persistent flag on root command")
+	}
+	if f.DefValue != "" {
+		t.Fatalf("expected empty default config path, got %q", f.DefValue)
 	}
 }
 
@@ -148,5 +160,38 @@ func TestContextAndKubeconfigTogether(t *testing.T) {
 
 	if got := serverFromKubeconfig(t, flagPath, "context-two"); got != "https://two.example.com" {
 		t.Fatalf("expected --kubeconfig and --context together, got %q", got)
+	}
+}
+
+func TestConfigKubeconfigOverridesEnv(t *testing.T) {
+	cfgPath := writeTestKubeconfig(t, "https://config.example.com")
+	envPath := writeTestKubeconfig(t, "https://env.example.com")
+	t.Setenv("KUBECONFIG", envPath)
+
+	resolved := resolveKubeconfigPath("", &config.Config{Kubeconfig: cfgPath})
+	if got := serverFromKubeconfig(t, resolved, ""); got != "https://config.example.com" {
+		t.Fatalf("expected config kubeconfig to override env, got %q", got)
+	}
+}
+
+func TestFlagKubeconfigOverridesConfig(t *testing.T) {
+	flagPath := writeTestKubeconfig(t, "https://flag.example.com")
+	cfgPath := writeTestKubeconfig(t, "https://config.example.com")
+
+	resolved := resolveKubeconfigPath(flagPath, &config.Config{Kubeconfig: cfgPath})
+	if got := serverFromKubeconfig(t, resolved, ""); got != "https://flag.example.com" {
+		t.Fatalf("expected flag kubeconfig to override config, got %q", got)
+	}
+}
+
+func TestConfigContextUsedWhenFlagUnset(t *testing.T) {
+	kubeconfigPath := writeTestMultiContextKubeconfig(t)
+	cfg := &config.Config{Kubeconfig: kubeconfigPath, Context: "context-two"}
+
+	if got := resolveContextName("", cfg); got != "context-two" {
+		t.Fatalf("expected config context, got %q", got)
+	}
+	if got := resolveContextName("context-one", cfg); got != "context-one" {
+		t.Fatalf("expected flag context to win, got %q", got)
 	}
 }

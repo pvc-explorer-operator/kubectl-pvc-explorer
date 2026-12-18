@@ -116,7 +116,11 @@ func NewExecCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				opts.TerminalSizeQueue = sizeQueue
 			}
 
-			ctx, cancel := commandContext(cmd)
+			ctx, cancel, err := commandContext(cmd)
+			if err != nil {
+				return err
+			}
+			defer cancel()
 			defer cancel()
 
 			if err := k8s.ExecInAgent(ctx, ns, name, opts); err != nil {
