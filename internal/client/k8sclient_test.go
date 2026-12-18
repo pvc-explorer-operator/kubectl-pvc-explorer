@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -117,5 +118,81 @@ func TestRestartAgentNoRunningPod(t *testing.T) {
 
 	if _, err := c.RestartAgent(context.Background(), "demo", "demo"); err == nil {
 		t.Fatal("expected error when no running agent pod exists")
+	}
+}
+
+func TestListExplorerEvents(t *testing.T) {
+	now := time.Now()
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "demo-agent-abc",
+			Namespace: "demo",
+			Labels:    map[string]string{"app": "demo"},
+		},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	explorerEvent := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "explorer-event", Namespace: "demo"},
+		InvolvedObject: corev1.ObjectReference{Kind: "PVCExplorer", Name: "demo", Namespace: "demo"},
+		Reason:         "Reconciled",
+		Type:           corev1.EventTypeNormal,
+		LastTimestamp:  metav1.NewTime(now.Add(-time.Minute)),
+	}
+	podEvent := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "pod-event", Namespace: "demo"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "demo-agent-abc", Namespace: "demo"},
+		Reason:         "Started",
+		Type:           corev1.EventTypeNormal,
+		LastTimestamp:  metav1.NewTime(now.Add(-2 * time.Minute)),
+	}
+	otherExplorerEvent := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "other-explorer-event", Namespace: "demo"},
+		InvolvedObject: corev1.ObjectReference{Kind: "PVCExplorer", Name: "other", Namespace: "demo"},
+	}
+	otherPodEvent := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "other-pod-event", Namespace: "demo"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "other-agent-abc", Namespace: "demo"},
+	}
+	otherKindEvent := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "deployment-event", Namespace: "demo"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Deployment", Name: "demo"},
+	}
+	otherNamespaceEvent := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "namespace-event", Namespace: "other"},
+		InvolvedObject: corev1.ObjectReference{Kind: "PVCExplorer", Name: "demo", Namespace: "other"},
+	}
+
+	fakeClient := fake.NewSimpleClientset(
+		pod, explorerEvent, podEvent, otherExplorerEvent, otherPodEvent, otherKindEvent, otherNamespaceEvent,
+	)
+	c := &K8sClient{typed: fakeClient}
+
+	events, err := c.ListExplorerEvents(context.Background(), "demo", "demo")
+	if err != nil {
+		t.Fatalf("ListExplorerEvents: %v", err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("expected 2 events, got %d: %+v", len(events), events)
+	}
+	if events[0].Name != "pod-event" || events[1].Name != "explorer-event" {
+		t.Fatalf("expected oldest first, got %q then %q", events[0].Name, events[1].Name)
+	}
+}
+
+func TestListExplorerEventsExplorerOnly(t *testing.T) {
+	explorerEvent := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "explorer-event", Namespace: "demo"},
+		InvolvedObject: corev1.ObjectReference{Kind: "PVCExplorer", Name: "demo", Namespace: "demo"},
+		LastTimestamp:  metav1.NewTime(time.Now()),
+	}
+	fakeClient := fake.NewSimpleClientset(explorerEvent)
+	c := &K8sClient{typed: fakeClient}
+
+	events, err := c.ListExplorerEvents(context.Background(), "demo", "demo")
+	if err != nil {
+		t.Fatalf("ListExplorerEvents: %v", err)
+	}
+	if len(events) != 1 || events[0].Name != "explorer-event" {
+		t.Fatalf("unexpected events: %+v", events)
 	}
 }
