@@ -242,6 +242,12 @@ kubectl pvc rm my-pvc -n my-namespace /data/old.log --yes
 
 Directories are deleted recursively.
 
+### Rename / move files
+
+```bash
+kubectl pvc mv my-pvc -n my-namespace /data/old.log /data/archive/old.log
+```
+
 ### Copy files
 
 Download from PVC:

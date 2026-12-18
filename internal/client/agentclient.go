@@ -302,6 +302,31 @@ func (c *AgentClient) RemovePath(ctx context.Context, p string) error {
 	return nil
 }
 
+// RenamePath renames or moves a file or directory on the mounted PVC.
+func (c *AgentClient) RenamePath(ctx context.Context, from, to string) error {
+	if from == "" || to == "" || path.Clean("/"+from) == "/" || path.Clean("/"+to) == "/" {
+		return fmt.Errorf("invalid rename paths: from %q to %q", from, to)
+	}
+	payload, err := json.Marshal(struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	}{From: from, To: to})
+	if err != nil {
+		return fmt.Errorf("encode rename request: %w", err)
+	}
+	resp, err := c.doRequest(ctx, http.MethodPost, "/api/rename",
+		map[string]string{"Content-Type": "application/json"}, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("rename %q to %q: %s", from, to, formatAgentError(resp.Status, b))
+	}
+	return nil
+}
+
 // formatAgentError extracts the agent's JSON error message when present.
 func formatAgentError(status string, body []byte) string {
 	msg := strings.TrimSpace(string(body))

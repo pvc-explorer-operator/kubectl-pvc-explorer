@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -153,4 +154,88 @@ func testAgentClient(t *testing.T, rawURL string) *AgentClient {
 		t.Fatal(err)
 	}
 	return &AgentClient{token: "test-token", localPort: port, started: true}
+}
+
+func TestRenamePath(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("unexpected method: %s", r.Method)
+		}
+		if r.URL.Path != "/api/rename" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if ct := r.Header.Get("Content-Type"); ct != "application/json" {
+			t.Errorf("unexpected content type: %q", ct)
+		}
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("unexpected authorization: %q", r.Header.Get("Authorization"))
+		}
+		var body struct {
+			From string `json:"from"`
+			To   string `json:"to"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		if body.From != "/data/old.txt" || body.To != "/data/new.txt" {
+			t.Errorf("unexpected body: %+v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"from":"/data/old.txt","to":"/data/new.txt"}`))
+	}))
+	defer srv.Close()
+
+	ac := testAgentClient(t, srv.URL)
+	if err := ac.RenamePath(context.Background(), "/data/old.txt", "/data/new.txt"); err != nil {
+		t.Fatalf("RenamePath: %v", err)
+	}
+}
+
+func TestRenamePathAgentErrors(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{"source-not-found", http.StatusNotFound, `{"error":"source not found"}`, "source not found"},
+		{"read-only", http.StatusForbidden, `{"error":"read-only mode"}`, "read-only mode"},
+		{"bad-destination", http.StatusBadRequest, `{"error":"bad destination path"}`, "bad destination path"},
+		{"plain-body", http.StatusInternalServerError, "rename failed", "rename failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer srv.Close()
+
+			ac := testAgentClient(t, srv.URL)
+			err := ac.RenamePath(context.Background(), "/data/old.txt", "/data/new.txt")
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error %q does not contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestRenamePathRejectsInvalidPaths(t *testing.T) {
+	cases := [][2]string{
+		{"", "/data/new.txt"},
+		{"/data/old.txt", ""},
+		{"/", "/data/new.txt"},
+		{"/data/old.txt", "/"},
+		{".", "/data/new.txt"},
+		{"/data/old.txt", "a/.."},
+	}
+	for _, tc := range cases {
+		ac := &AgentClient{}
+		if err := ac.RenamePath(context.Background(), tc[0], tc[1]); err == nil {
+			t.Fatalf("expected invalid paths %q -> %q to be rejected", tc[0], tc[1])
+		}
+	}
 }
