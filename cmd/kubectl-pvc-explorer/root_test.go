@@ -51,26 +51,62 @@ users:
 	return p
 }
 
-func serverFromKubeconfig(t *testing.T, kubeconfigPath string) string {
+func TestContextPersistentFlag(t *testing.T) {
+	f := rootCmd.PersistentFlags().Lookup("context")
+	if f == nil {
+		t.Fatal("expected --context persistent flag on root command")
+	}
+	if f.DefValue != "" {
+		t.Fatalf("expected empty default context, got %q", f.DefValue)
+	}
+}
+
+func writeTestMultiContextKubeconfig(t *testing.T) string {
 	t.Helper()
-	raw, err := newKubeConfig(kubeconfigPath).RawConfig()
+	p := filepath.Join(t.TempDir(), "kubeconfig")
+	content := `apiVersion: v1
+kind: Config
+clusters:
+- name: cluster-one
+  cluster:
+    server: https://one.example.com
+- name: cluster-two
+  cluster:
+    server: https://two.example.com
+contexts:
+- name: context-one
+  context:
+    cluster: cluster-one
+    user: user-one
+- name: context-two
+  context:
+    cluster: cluster-two
+    user: user-two
+current-context: context-one
+users:
+- name: user-one
+  user: {}
+- name: user-two
+  user: {}
+`
+	if err := os.WriteFile(p, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func serverFromKubeconfig(t *testing.T, kubeconfigPath, contextName string) string {
+	t.Helper()
+	restCfg, err := newKubeConfig(kubeconfigPath, contextName).ClientConfig()
 	if err != nil {
 		t.Fatalf("load kubeconfig: %v", err)
 	}
-	ctx, ok := raw.Contexts[raw.CurrentContext]
-	if !ok {
-		t.Fatalf("current context %q not found", raw.CurrentContext)
-	}
-	cluster, ok := raw.Clusters[ctx.Cluster]
-	if !ok {
-		t.Fatalf("cluster %q not found", ctx.Cluster)
-	}
-	return cluster.Server
+	return restCfg.Host
 }
 
 func TestKubeconfigFlagPath(t *testing.T) {
 	flagPath := writeTestKubeconfig(t, "https://flag.example.com")
-	if got := serverFromKubeconfig(t, flagPath); got != "https://flag.example.com" {
+	if got := serverFromKubeconfig(t, flagPath, ""); got != "https://flag.example.com" {
 		t.Fatalf("unexpected server: %q", got)
 	}
 }
@@ -80,7 +116,7 @@ func TestKubeconfigFlagOverridesEnv(t *testing.T) {
 	envPath := writeTestKubeconfig(t, "https://env.example.com")
 	t.Setenv("KUBECONFIG", envPath)
 
-	if got := serverFromKubeconfig(t, flagPath); got != "https://flag.example.com" {
+	if got := serverFromKubeconfig(t, flagPath, ""); got != "https://flag.example.com" {
 		t.Fatalf("expected flag kubeconfig to win, got %q", got)
 	}
 }
@@ -89,7 +125,28 @@ func TestKubeconfigEnvFallback(t *testing.T) {
 	envPath := writeTestKubeconfig(t, "https://env.example.com")
 	t.Setenv("KUBECONFIG", envPath)
 
-	if got := serverFromKubeconfig(t, ""); got != "https://env.example.com" {
+	if got := serverFromKubeconfig(t, "", ""); got != "https://env.example.com" {
 		t.Fatalf("expected KUBECONFIG env fallback, got %q", got)
+	}
+}
+
+func TestContextOverridesCurrentContext(t *testing.T) {
+	kubeconfigPath := writeTestMultiContextKubeconfig(t)
+
+	if got := serverFromKubeconfig(t, kubeconfigPath, ""); got != "https://one.example.com" {
+		t.Fatalf("expected default current context, got %q", got)
+	}
+	if got := serverFromKubeconfig(t, kubeconfigPath, "context-two"); got != "https://two.example.com" {
+		t.Fatalf("expected --context override, got %q", got)
+	}
+}
+
+func TestContextAndKubeconfigTogether(t *testing.T) {
+	flagPath := writeTestMultiContextKubeconfig(t)
+	envPath := writeTestKubeconfig(t, "https://env.example.com")
+	t.Setenv("KUBECONFIG", envPath)
+
+	if got := serverFromKubeconfig(t, flagPath, "context-two"); got != "https://two.example.com" {
+		t.Fatalf("expected --kubeconfig and --context together, got %q", got)
 	}
 }
