@@ -151,4 +151,6 @@ func init() {
 	rootCmd.AddCommand(commands.NewMvCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewSpaceCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewMkdirCmd(getK8sClient))
+	rootCmd.AddCommand(commands.NewChmodCmd(getK8sClient))
+	rootCmd.AddCommand(commands.NewChownCmd(getK8sClient))
 }

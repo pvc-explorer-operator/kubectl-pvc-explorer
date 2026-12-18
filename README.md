@@ -267,6 +267,21 @@ kubectl pvc space my-pvc -n my-namespace -o yaml
 kubectl pvc mkdir my-pvc -n my-namespace /data/new/dir
 ```
 
+### Change permissions / ownership
+
+```bash
+# Set permissions (octal mode)
+kubectl pvc chmod my-pvc -n my-namespace /data/script.sh 755
+
+# Change owner only (group unchanged)
+kubectl pvc chown my-pvc -n my-namespace /data/file 1000
+
+# Change owner and group
+kubectl pvc chown my-pvc -n my-namespace /data/file 1000:2000
+```
+
+Ownership uses numeric UID/GID values.
+
 ### Copy files
 
 Download from PVC:
