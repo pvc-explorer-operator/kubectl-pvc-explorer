@@ -80,14 +80,14 @@ kubectl pvc sleep staging-uploads -n demo-staging
 ### Global flags
 
 ```bash
-# Use a specific kubeconfig file
-kubectl pvc list -n my-namespace --kubeconfig /path/to/kubeconfig
+# Use a specific kubeconfig file and context
+kubectl pvc list -n my-namespace --kubeconfig /path/to/kubeconfig --context staging
 
 # Apply a 30s deadline to Kubernetes API and agent requests
 kubectl pvc list -n my-namespace --timeout 30s
 ```
 
-`--timeout` defaults to `0` (no timeout). Both flags are available on every command.
+`--timeout` defaults to `0` (no timeout). These flags are available on every command.
 
 ### List all PVCExplorers
 
