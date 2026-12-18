@@ -82,6 +82,8 @@ kubectl pvc sleep staging-uploads -n demo-staging
 ```bash
 kubectl pvc list
 kubectl pvc list -n my-namespace
+kubectl pvc list -A
+kubectl pvc list --all-namespaces
 ```
 
 ### Create a PVCExplorer
