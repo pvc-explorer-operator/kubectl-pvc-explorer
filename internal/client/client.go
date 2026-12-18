@@ -5,21 +5,23 @@ import (
 )
 
 type ExplorerSummary struct {
-	Name      string
-	Namespace string
-	PVCName   string
-	Phase     string
-	ReadOnly  bool
-	AgentEndpoint string
+	Name          string `json:"name"`
+	Namespace     string `json:"namespace"`
+	PVCName       string `json:"pvcName"`
+	Mode          string `json:"mode,omitempty"`
+	Phase         string `json:"phase"`
+	ReadOnly      bool   `json:"readOnly"`
+	AgentEndpoint string `json:"agentEndpoint,omitempty"`
 }
 
 func ToSummary(e pvcv1.PVCExplorer) ExplorerSummary {
 	return ExplorerSummary{
-		Name:      e.Name,
-		Namespace: e.Namespace,
-		PVCName:   e.Spec.PVCName,
-		Phase:     string(e.Status.Phase),
-		ReadOnly:  e.Status.Mount.ReadOnly,
+		Name:          e.Name,
+		Namespace:     e.Namespace,
+		PVCName:       e.Spec.PVCName,
+		Mode:          string(e.Spec.Mode),
+		Phase:         string(e.Status.Phase),
+		ReadOnly:      e.Status.Mount.ReadOnly,
 		AgentEndpoint: e.Status.AgentEndpoint,
 	}
 }

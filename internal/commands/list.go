@@ -14,6 +14,11 @@ func NewListCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 		Use:   "list",
 		Short: "List PVCExplorers",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := getOutputFormat(cmd)
+			if err != nil {
+				return err
+			}
+
 			allNamespaces, _ := cmd.Flags().GetBool("all-namespaces")
 			ns, _ := cmd.Flags().GetString("namespace")
 			if allNamespaces && (cmd.Flags().Changed("namespace") || ns != "") {
@@ -35,17 +40,36 @@ func NewListCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				return err
 			}
 
-			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 3, ' ', 0)
-			fmt.Fprintln(w, "NAME\tNAMESPACE\tPVC\tPHASE\tREADONLY")
+			summaries := make([]client.ExplorerSummary, 0, len(explorers))
 			for _, e := range explorers {
-				s := client.ToSummary(e)
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\n",
-					s.Name, s.Namespace, s.PVCName, s.Phase, s.ReadOnly)
+				summaries = append(summaries, client.ToSummary(e))
 			}
-			w.Flush()
-			return nil
+
+			switch format {
+			case outputJSON:
+				return writeJSON(cmd.OutOrStdout(), summaries)
+			case outputYAML:
+				return writeYAML(cmd.OutOrStdout(), summaries)
+			}
+
+			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 3, ' ', 0)
+			if format == outputWide {
+				fmt.Fprintln(w, "NAME\tNAMESPACE\tPVC\tMODE\tPHASE\tREADONLY\tAGENT ENDPOINT")
+				for _, s := range summaries {
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%v\t%s\n",
+						s.Name, s.Namespace, s.PVCName, s.Mode, s.Phase, s.ReadOnly, s.AgentEndpoint)
+				}
+			} else {
+				fmt.Fprintln(w, "NAME\tNAMESPACE\tPVC\tPHASE\tREADONLY")
+				for _, s := range summaries {
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\n",
+						s.Name, s.Namespace, s.PVCName, s.Phase, s.ReadOnly)
+				}
+			}
+			return w.Flush()
 		},
 	}
 	cmd.Flags().BoolP("all-namespaces", "A", false, "List PVCExplorers across all namespaces")
+	addOutputFlag(cmd, "Output format: wide, json, yaml")
 	return cmd
 }
