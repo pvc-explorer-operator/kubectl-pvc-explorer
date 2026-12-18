@@ -143,6 +143,19 @@ func (c *K8sClient) GetAgentPodName(ctx context.Context, ns, name string) (strin
 	return "", fmt.Errorf("no running agent pod found for %s/%s", ns, name)
 }
 
+// RestartAgent deletes the running agent pod so the controller recreates it.
+// It returns the name of the deleted pod.
+func (c *K8sClient) RestartAgent(ctx context.Context, ns, name string) (string, error) {
+	podName, err := c.GetAgentPodName(ctx, ns, name)
+	if err != nil {
+		return "", err
+	}
+	if err := c.typed.CoreV1().Pods(ns).Delete(ctx, podName, metav1.DeleteOptions{}); err != nil {
+		return "", fmt.Errorf("delete agent pod %s: %w", podName, err)
+	}
+	return podName, nil
+}
+
 type AgentLogsOptions struct {
 	Follow     bool
 	Timestamps bool
