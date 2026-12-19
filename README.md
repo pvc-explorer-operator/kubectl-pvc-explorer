@@ -162,6 +162,11 @@ kubectl pvc scope list -o yaml
 kubectl pvc scope info prod
 # Include explorers owned by the scope
 kubectl pvc scope info prod --explorers
+
+# List explorers owned by a scope
+kubectl pvc scope ls prod
+kubectl pvc scope ls prod -o wide
+kubectl pvc scope ls prod -o json
 ```
 
 ### Create a PVCExplorer
