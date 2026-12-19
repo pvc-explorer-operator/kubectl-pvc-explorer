@@ -14,10 +14,11 @@ import (
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/pvcfs"
 	pvcv1 "github.com/pvc-explorer-operator/pvc-explorer/api/v1alpha1"
 	"github.com/spf13/cobra"
+	corev1 "k8s.io/api/core/v1"
 )
 
 func NewMountCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "mount <name> <mountpoint>",
 		Short: "Mount PVC contents via FUSE (experimental)",
 		Long: `Mount PVC contents via FUSE at a local mount point.
@@ -31,7 +32,11 @@ Examples:
   kubectl pvc mount demo-data /mnt/pvc -n demo
   ls /mnt/pvc
   cat /mnt/pvc/file.txt
-  umount /mnt/pvc`,
+  umount /mnt/pvc
+
+Use --readwrite to force a read-write mount even when the explorer is
+currently mounted read-only. This is not supported for read-only PVCs
+(access mode ReadOnlyMany).`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ns := resolveNamespace(cmd)
@@ -59,9 +64,15 @@ Examples:
 				return err
 			}
 
-			readonly := e.Status.Mount.ReadOnly
+			readwrite, _ := cmd.Flags().GetBool("readwrite")
+			readonly, err := mountReadOnly(e, readwrite)
+			if err != nil {
+				return err
+			}
 			if readonly {
 				fmt.Println("   mounted read-only")
+			} else if readwrite {
+				fmt.Println("   forcing read-write mount")
 			}
 
 			ac, err := client.NewAgentClient(ctx, k8s, ns, name)
@@ -69,6 +80,12 @@ Examples:
 				return err
 			}
 			defer ac.Close()
+
+			if readwrite {
+				if err := ac.SetForceRW(ctx, true); err != nil {
+					return fmt.Errorf("enable read-write mode on agent: %w", err)
+				}
+			}
 
 			if err := os.MkdirAll(mountpoint, 0755); err != nil {
 				return fmt.Errorf("create mountpoint: %w", err)
@@ -99,6 +116,19 @@ Examples:
 			return nil
 		},
 	}
+	cmd.Flags().Bool("readwrite", false, "Force read-write mount even if the explorer is read-only")
+	return cmd
+}
+
+func mountReadOnly(e *pvcv1.PVCExplorer, forceRW bool) (bool, error) {
+	if !forceRW {
+		return e.Status.Mount.ReadOnly, nil
+	}
+	if e.Status.Mount.AccessMode == string(corev1.ReadOnlyMany) {
+		return false, fmt.Errorf("explorer %s/%s uses a read-only PVC (access mode %s); --readwrite is not supported",
+			e.Namespace, e.Name, corev1.ReadOnlyMany)
+	}
+	return false, nil
 }
 
 func checkFUSE() error {

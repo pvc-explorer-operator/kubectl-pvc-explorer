@@ -459,6 +459,10 @@ kubectl pvc exec my-pvc -n my-namespace --command "ls -la /data"
 ```bash
 # Requires macFUSE (macOS) or libfuse (Linux)
 kubectl pvc mount my-pvc /mnt/pvc -n my-namespace
+
+# Force a read-write mount even if the explorer is currently read-only
+# (not supported for ReadOnlyMany PVCs)
+kubectl pvc mount my-pvc /mnt/pvc -n my-namespace --readwrite
 ls /mnt/pvc
 cat /mnt/pvc/file.txt
 # Press Ctrl+C to unmount

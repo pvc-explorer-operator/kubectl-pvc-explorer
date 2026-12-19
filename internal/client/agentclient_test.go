@@ -673,3 +673,43 @@ func TestDebugLoggingIncludesRequestStatusAndTiming(t *testing.T) {
 		t.Fatalf("debug log leaked auth token: %q", out)
 	}
 }
+
+func TestSetForceRW(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("unexpected method: %s", r.Method)
+		}
+		if r.URL.Path != "/api/mode" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		var req struct {
+			ForceRW bool `json:"forceRW"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		if !req.ForceRW {
+			t.Errorf("expected forceRW=true")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"forceRW":true}`))
+	}))
+	defer srv.Close()
+
+	ac := testAgentClient(t, srv.URL)
+	if err := ac.SetForceRW(context.Background(), true); err != nil {
+		t.Fatalf("SetForceRW: %v", err)
+	}
+}
+
+func TestSetForceRWErrorStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"nope"}`, http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	ac := testAgentClient(t, srv.URL)
+	if err := ac.SetForceRW(context.Background(), true); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Fatalf("expected error containing nope, got %v", err)
+	}
+}
