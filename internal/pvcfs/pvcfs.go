@@ -23,27 +23,62 @@ type fileAgent interface {
 	RenamePath(ctx context.Context, from, to string) error
 }
 
+// DefaultCacheTTL is the default directory/file cache lifetime.
+const DefaultCacheTTL = 30 * time.Second
+
+type dirCacheEntry struct {
+	resp    *client.ListResponse
+	expires time.Time
+}
+
+type fileCacheEntry struct {
+	data    []byte
+	noData  bool
+	expires time.Time
+}
+
 type PvcFs struct {
 	pathfs.FileSystem
 	client   fileAgent
 	readonly bool
 	timeout  time.Duration
+	cacheTTL time.Duration
+
+	mu        sync.Mutex
+	dirCache  map[string]dirCacheEntry
+	fileCache map[string]fileCacheEntry
+	now       func() time.Time
 }
 
 func New(c *client.AgentClient, readonly bool, timeout time.Duration) *PvcFs {
-	if any(c) == nil {
-		return newWithAgent(nil, readonly, timeout)
-	}
-	return newWithAgent(c, readonly, timeout)
+	return NewWithCacheTTL(c, readonly, timeout, DefaultCacheTTL)
 }
 
-func newWithAgent(agent fileAgent, readonly bool, timeout time.Duration) *PvcFs {
+func NewWithCacheTTL(c *client.AgentClient, readonly bool, timeout, cacheTTL time.Duration) *PvcFs {
+	if any(c) == nil {
+		return newWithAgent(nil, readonly, timeout, cacheTTL)
+	}
+	return newWithAgent(c, readonly, timeout, cacheTTL)
+}
+
+func newWithAgent(agent fileAgent, readonly bool, timeout, cacheTTL time.Duration) *PvcFs {
 	return &PvcFs{
 		FileSystem: pathfs.NewDefaultFileSystem(),
 		client:     agent,
 		readonly:   readonly,
 		timeout:    timeout,
+		cacheTTL:   cacheTTL,
+		dirCache:   map[string]dirCacheEntry{},
+		fileCache:  map[string]fileCacheEntry{},
+		now:        time.Now,
 	}
+}
+
+func (fs *PvcFs) invalidateCache() {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	clear(fs.dirCache)
+	clear(fs.fileCache)
 }
 
 func (fs *PvcFs) callContext() (context.Context, context.CancelFunc) {
@@ -134,9 +169,62 @@ func (fs *PvcFs) OpenDir(name string, ctx *fuse.Context) ([]fuse.DirEntry, fuse.
 }
 
 func (fs *PvcFs) listFiles(agentPath string) (*client.ListResponse, error) {
+	if fs.cacheTTL > 0 {
+		fs.mu.Lock()
+		if entry, ok := fs.dirCache[agentPath]; ok {
+			if fs.now().Before(entry.expires) {
+				fs.mu.Unlock()
+				return entry.resp, nil
+			}
+			delete(fs.dirCache, agentPath)
+		}
+		fs.mu.Unlock()
+	}
 	ctx, cancel := fs.callContext()
 	defer cancel()
-	return fs.client.ListFiles(ctx, agentPath)
+	resp, err := fs.client.ListFiles(ctx, agentPath)
+	if err != nil {
+		return nil, err
+	}
+	if fs.cacheTTL > 0 {
+		fs.mu.Lock()
+		fs.dirCache[agentPath] = dirCacheEntry{resp: resp, expires: fs.now().Add(fs.cacheTTL)}
+		fs.mu.Unlock()
+	}
+	return resp, nil
+}
+
+func (fs *PvcFs) downloadFile(agentPath string) ([]byte, error) {
+	if fs.cacheTTL > 0 {
+		fs.mu.Lock()
+		if entry, ok := fs.fileCache[agentPath]; ok {
+			if fs.now().Before(entry.expires) {
+				fs.mu.Unlock()
+				if entry.noData {
+					return []byte{}, nil
+				}
+				return append([]byte(nil), entry.data...), nil
+			}
+			delete(fs.fileCache, agentPath)
+		}
+		fs.mu.Unlock()
+	}
+	ctx, cancel := fs.callContext()
+	defer cancel()
+	data, _, err := fs.client.DownloadFile(ctx, agentPath)
+	if err != nil {
+		return nil, err
+	}
+	if fs.cacheTTL > 0 {
+		fs.mu.Lock()
+		fs.fileCache[agentPath] = fileCacheEntry{
+			data:    append([]byte(nil), data...),
+			noData:  data == nil,
+			expires: fs.now().Add(fs.cacheTTL),
+		}
+		fs.mu.Unlock()
+	}
+	return data, nil
 }
 
 func (fs *PvcFs) Open(name string, flags uint32, ctx *fuse.Context) (nodefs.File, fuse.Status) {
@@ -166,6 +254,7 @@ func (fs *PvcFs) Create(name string, flags uint32, mode uint32, ctx *fuse.Contex
 	if err := f.persist(); err != nil {
 		return nil, fuse.EIO
 	}
+	fs.invalidateCache()
 	return f, fuse.OK
 }
 
@@ -182,7 +271,11 @@ func (fs *PvcFs) Mkdir(name string, mode uint32, ctx *fuse.Context) fuse.Status 
 	}
 	ctx2, cancel := fs.callContext()
 	defer cancel()
-	return fs.mkdirError(fs.client.Mkdir(ctx2, agentPathFor(name)))
+	err := fs.client.Mkdir(ctx2, agentPathFor(name))
+	if err == nil {
+		fs.invalidateCache()
+	}
+	return fs.mkdirError(err)
 }
 
 func (fs *PvcFs) Rmdir(name string, ctx *fuse.Context) fuse.Status {
@@ -203,7 +296,11 @@ func (fs *PvcFs) remove(name string) fuse.Status {
 	}
 	ctx, cancel := fs.callContext()
 	defer cancel()
-	return fs.mkdirError(fs.client.RemovePath(ctx, p))
+	err := fs.client.RemovePath(ctx, p)
+	if err == nil {
+		fs.invalidateCache()
+	}
+	return fs.mkdirError(err)
 }
 
 func (fs *PvcFs) Rename(oldName, newName string, ctx *fuse.Context) fuse.Status {
@@ -212,7 +309,11 @@ func (fs *PvcFs) Rename(oldName, newName string, ctx *fuse.Context) fuse.Status 
 	}
 	ctx2, cancel := fs.callContext()
 	defer cancel()
-	return fs.mkdirError(fs.client.RenamePath(ctx2, agentPathFor(oldName), agentPathFor(newName)))
+	err := fs.client.RenamePath(ctx2, agentPathFor(oldName), agentPathFor(newName))
+	if err == nil {
+		fs.invalidateCache()
+	}
+	return fs.mkdirError(err)
 }
 
 func (fs *PvcFs) Truncate(name string, size uint64, ctx *fuse.Context) fuse.Status {
@@ -242,6 +343,7 @@ func (fs *PvcFs) Truncate(name string, size uint64, ctx *fuse.Context) fuse.Stat
 	if err := fs.client.WriteFile(ctx2, p, data); err != nil {
 		return fuse.EIO
 	}
+	fs.invalidateCache()
 	return fuse.OK
 }
 
@@ -282,9 +384,7 @@ func (f *pvcFile) load() {
 		if f.loaded {
 			return
 		}
-		ctx, cancel := f.fs.callContext()
-		defer cancel()
-		f.data, _, f.err = f.fs.client.DownloadFile(ctx, f.path)
+		f.data, f.err = f.fs.downloadFile(f.path)
 		if f.err == nil {
 			f.loaded = true
 		}
@@ -339,6 +439,7 @@ func (f *pvcFile) Write(data []byte, off int64) (uint32, fuse.Status) {
 	if err := f.persist(); err != nil {
 		return 0, fuse.EIO
 	}
+	f.fs.invalidateCache()
 	return uint32(len(data)), fuse.OK
 }
 
@@ -365,6 +466,7 @@ func (f *pvcFile) Truncate(size uint64) fuse.Status {
 	if err := f.persist(); err != nil {
 		return fuse.EIO
 	}
+	f.fs.invalidateCache()
 	return fuse.OK
 }
 

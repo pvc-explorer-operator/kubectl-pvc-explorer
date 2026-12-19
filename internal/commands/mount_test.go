@@ -115,3 +115,14 @@ func TestPrepareMountpoint(t *testing.T) {
 		t.Fatalf("expected not-a-directory error, got %v", err)
 	}
 }
+
+func TestMountCacheTTLFlag(t *testing.T) {
+	cmd := NewMountCmd(func() (*client.K8sClient, error) { return nil, nil })
+	f := cmd.Flags().Lookup("cache-ttl")
+	if f == nil {
+		t.Fatal("expected --cache-ttl flag")
+	}
+	if f.DefValue != "30s" {
+		t.Fatalf("default cache-ttl = %q, want 30s", f.DefValue)
+	}
+}

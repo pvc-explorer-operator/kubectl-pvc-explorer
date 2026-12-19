@@ -463,6 +463,9 @@ kubectl pvc mount my-pvc /mnt/pvc -n my-namespace
 # Force a read-write mount even if the explorer is currently read-only
 # (not supported for ReadOnlyMany PVCs)
 kubectl pvc mount my-pvc /mnt/pvc -n my-namespace --readwrite
+
+# Cache directory listings and file contents (default 30s; 0 disables)
+kubectl pvc mount my-pvc /mnt/pvc -n my-namespace --cache-ttl 1m
 ls /mnt/pvc
 cat /mnt/pvc/file.txt
 # Press Ctrl+C to unmount (also cleaned up on SIGTERM/SIGHUP/panic; stale mounts left by a crash are reclaimed on the next mount)
