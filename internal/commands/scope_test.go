@@ -127,3 +127,146 @@ func TestScopeSchemeRegistered(t *testing.T) {
 		t.Fatal("PVCExplorerScopeList scheme not registered")
 	}
 }
+
+func TestScopeInfo(t *testing.T) {
+	scope := testScope("prod", 2, 5)
+	scope.Spec.Namespaces.LabelSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"env": "prod"}}
+	scope.Spec.Discovery.Mode = pvcv1.DiscoveryModeExplicit
+	scope.Spec.Discovery.PVCNames = []string{"data", "logs"}
+	scope.Spec.Discovery.ExcludePVCs = []string{"tmp-*"}
+	scope.Spec.Defaults = pvcv1.ScopeDefaultsSpec{
+		Mode:    pvcv1.ExplorerModeScaledToZero,
+		Image:   "agent:v1",
+		ForceRW: true,
+		Scaling: pvcv1.ScopeScalingSpec{
+			IdleTimeout:    "15m",
+			StartupTimeout: "90s",
+		},
+		MountStrategy: pvcv1.ScopeMountStrategySpec{
+			AllowNodeAffinity:  true,
+			FallbackOnConflict: pvcv1.FallbackPolicyPending,
+		},
+	}
+	scope.Status.ObservedGeneration = 7
+
+	var out bytes.Buffer
+	cmd := NewScopeCmd(func() (*pvclient.K8sClient, error) {
+		return testScopeK8s(t, scope), nil
+	})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"info", "prod"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	got := out.String()
+	for _, want := range []string{
+		"SPEC:", "Namespaces:", "env=prod", "Discovery:", "Explicit",
+		"data, logs", "tmp-*", "Defaults:", "agent:v1", "15m", "90s",
+		"STATUS:", "NamespaceCount:", "2", "ExplorerCount:", "5", "7",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("scope info output missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestScopeInfoWithExplorers(t *testing.T) {
+	scope := testScope("prod", 2, 2)
+	e1 := &pvcv1.PVCExplorer{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "data", Namespace: "demo",
+			Labels: map[string]string{pvclient.ScopeLabelKey: "prod"},
+		},
+		Spec:   pvcv1.PVCExplorerSpec{PVCName: "pvc-a"},
+		Status: pvcv1.PVCExplorerStatus{Phase: pvcv1.ExplorerPhaseRunning, Mount: pvcv1.MountStatus{ReadOnly: true}},
+	}
+	e2 := &pvcv1.PVCExplorer{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "logs", Namespace: "other",
+			Labels: map[string]string{pvclient.ScopeLabelKey: "prod"},
+		},
+		Spec:   pvcv1.PVCExplorerSpec{PVCName: "pvc-b"},
+		Status: pvcv1.PVCExplorerStatus{Phase: pvcv1.ExplorerPhaseScaledToZero},
+	}
+	other := &pvcv1.PVCExplorer{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "ignored", Namespace: "demo",
+			Labels: map[string]string{pvclient.ScopeLabelKey: "staging"},
+		},
+	}
+
+	var out bytes.Buffer
+	cmd := NewScopeCmd(func() (*pvclient.K8sClient, error) {
+		return testScopeK8s(t, scope, e1, e2, other), nil
+	})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"info", "prod", "--explorers"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	got := out.String()
+	for _, want := range []string{"EXPLORERS:", "data", "demo", "pvc-a", "Running", "true", "logs", "other", "pvc-b"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("scope info --explorers output missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "ignored") {
+		t.Fatalf("scope info listed explorer from another scope:\n%s", got)
+	}
+}
+
+func TestScopeInfoStructured(t *testing.T) {
+	scope := testScope("prod", 2, 5)
+	for _, format := range []string{"json", "yaml"} {
+		t.Run(format, func(t *testing.T) {
+			var out bytes.Buffer
+			cmd := NewScopeCmd(func() (*pvclient.K8sClient, error) {
+				return testScopeK8s(t, scope), nil
+			})
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"info", "prod", "-o", format})
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			if format == "json" {
+				var got pvcv1.PVCExplorerScope
+				if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+					t.Fatalf("invalid json: %v\n%s", err, out.String())
+				}
+				if got.Name != "prod" || got.Status.ExplorerCount != 5 {
+					t.Fatalf("unexpected scope: %+v", got)
+				}
+				return
+			}
+			if !strings.Contains(out.String(), "name: prod") || !strings.Contains(out.String(), "explorerCount: 5") {
+				t.Fatalf("unexpected yaml:\n%s", out.String())
+			}
+		})
+	}
+}
+
+func TestScopeInfoInvalidOutput(t *testing.T) {
+	cmd := NewScopeCmd(func() (*pvclient.K8sClient, error) {
+		t.Fatal("getK8s should not be called for invalid output format")
+		return nil, nil
+	})
+	cmd.SetArgs([]string{"info", "prod", "-o", "wide"})
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("expected invalid output format error")
+	}
+}
+
+func TestScopeInfoMissing(t *testing.T) {
+	cmd := NewScopeCmd(func() (*pvclient.K8sClient, error) {
+		return testScopeK8s(t), nil
+	})
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetArgs([]string{"info", "missing"})
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("expected not-found error, got %v", err)
+	}
+}
