@@ -321,6 +321,16 @@ kubectl pvc cp ./local-file.txt my-pvc:/remote/dir/
 kubectl pvc cp config/samples/* my-pvc -n demo
 ```
 
+Copy directories recursively (preserving directory structure):
+
+```bash
+# Upload a local directory into /data/logs
+kubectl pvc cp -r ./logs my-pvc:/data/
+
+# Download a remote directory
+kubectl pvc cp -r my-pvc:/data/logs ./logs
+```
+
 ### Execute commands in the agent pod
 
 ```bash

@@ -1,9 +1,13 @@
 package commands
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -11,22 +15,42 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type cpAgent interface {
+	UploadFile(ctx context.Context, dir, localPath string) error
+	DownloadFile(ctx context.Context, p string) ([]byte, string, error)
+	ListFiles(ctx context.Context, p string) (*client.ListResponse, error)
+	Mkdir(ctx context.Context, p string) error
+	Close()
+}
+
+type cpAgentFactory func(ctx context.Context, ns, name string) (cpAgent, error)
+
+type cpOptions struct {
+	recursive bool
+	out       io.Writer
+}
+
 func NewCpCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "cp <src>... <dst>",
 		Short: "Copy files between local and PVCExplorer",
 		Long: `Copy files. Remote paths use the format <name>:<path>.
 Multiple sources are supported (shell globs expand automatically).
 All sources must share the same type (all local or all remote).
 If destination is just an explorer name (no colon), uploads to root.
+Use -r/--recursive to copy directories and their contents.
 
 Examples:
   kubectl pvc cp production-data:/data/file.txt ./local-file.txt
   kubectl pvc cp ./local-file.txt production-data:/data/
+  kubectl pvc cp -r ./logs production-data:/data/
+  kubectl pvc cp -r production-data:/data/logs ./logs
   kubectl pvc cp config/samples/* demo-cache -n demo`,
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ns := resolveNamespace(cmd)
+
+			recursive, _ := cmd.Flags().GetBool("recursive")
 
 			ctx, cancel, err := commandContext(cmd)
 			if err != nil {
@@ -34,27 +58,53 @@ Examples:
 			}
 			defer cancel()
 
-			k8s, err := getK8s()
-			if err != nil {
-				return err
-			}
-
-			sources, dst := args[:len(args)-1], args[len(args)-1]
-
-			allRemote := true
-			for _, s := range sources {
-				if !isRemote(s) {
-					allRemote = false
-					break
+			var k8s *client.K8sClient
+			factory := func(ctx context.Context, _, name string) (cpAgent, error) {
+				if k8s == nil {
+					var err error
+					k8s, err = getK8s()
+					if err != nil {
+						return nil, err
+					}
 				}
+				return client.NewAgentClient(ctx, k8s, ns, name)
 			}
-
-			if allRemote {
-				return multiDownload(ctx, k8s, ns, sources, dst)
-			}
-			return multiUpload(ctx, k8s, ns, sources, dst)
+			return runCp(ctx, ns, args, cpOptions{
+				recursive: recursive,
+				out:       cmd.OutOrStdout(),
+			}, factory)
 		},
 	}
+	cmd.Flags().BoolP("recursive", "r", false, "Copy directories recursively")
+	return cmd
+}
+
+func runCp(ctx context.Context, ns string, args []string, opts cpOptions, factory cpAgentFactory) error {
+	if opts.out == nil {
+		opts.out = io.Discard
+	}
+	sources, dst := args[:len(args)-1], args[len(args)-1]
+
+	remoteSources := 0
+	for _, s := range sources {
+		if isRemote(s) {
+			remoteSources++
+		}
+	}
+	if remoteSources > 0 && remoteSources < len(sources) {
+		for _, s := range sources {
+			if !isRemote(s) {
+				return fmt.Errorf("mixed source types: %q is not a remote path", s)
+			}
+		}
+	}
+	if remoteSources == len(sources) {
+		if isRemote(dst) {
+			return fmt.Errorf("remote-to-remote copy is not supported")
+		}
+		return multiDownload(ctx, ns, sources, dst, opts, factory)
+	}
+	return multiUpload(ctx, ns, sources, dst, opts, factory)
 }
 
 func isRemote(s string) bool {
@@ -66,27 +116,44 @@ func parseRemote(s string) (name, path string) {
 	return parts[0], parts[1]
 }
 
-func multiDownload(ctx context.Context, k8s *client.K8sClient, ns string, sources []string, dst string) error {
-	for _, src := range sources {
-		if !isRemote(src) {
-			return fmt.Errorf("mixed source types: %q is not a remote path", src)
+func multiDownload(ctx context.Context, ns string, sources []string, dst string, opts cpOptions, factory cpAgentFactory) error {
+	if len(sources) > 1 && dst != "" && dst != "." {
+		info, err := os.Stat(dst)
+		if err != nil || !info.IsDir() {
+			return fmt.Errorf("destination %q must be an existing directory when copying multiple sources", dst)
 		}
-		if err := download(ctx, k8s, ns, src, dst); err != nil {
+	}
+	for _, src := range sources {
+		if err := download(ctx, ns, src, dst, opts, factory); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func download(ctx context.Context, k8s *client.K8sClient, ns, src, dst string) error {
+func download(ctx context.Context, ns, src, dst string, opts cpOptions, factory cpAgentFactory) error {
 	name, p := parseRemote(src)
 
-	ac, err := client.NewAgentClient(ctx, k8s, ns, name)
+	ac, err := factory(ctx, ns, name)
 	if err != nil {
 		return err
 	}
 	defer ac.Close()
 
+	isDir, err := remoteIsDir(ctx, ac, p)
+	if err != nil {
+		return err
+	}
+	if isDir {
+		if !opts.recursive {
+			return fmt.Errorf("%s:%s is a directory (use -r/--recursive to copy directories)", name, p)
+		}
+		return downloadDir(ctx, ac, name, p, dst, opts)
+	}
+	return downloadFile(ctx, ac, name, p, dst, opts)
+}
+
+func downloadFile(ctx context.Context, ac cpAgent, name, p, dst string, opts cpOptions) error {
 	data, disp, err := ac.DownloadFile(ctx, p)
 	if err != nil {
 		return err
@@ -106,49 +173,204 @@ func download(ctx context.Context, k8s *client.K8sClient, ns, src, dst string) e
 	if err := os.WriteFile(out, data, 0644); err != nil {
 		return fmt.Errorf("write local file: %w", err)
 	}
-	fmt.Printf("Downloaded %s -> %s (%d bytes)\n", p, out, len(data))
+	fmt.Fprintf(opts.out, "Downloaded %s -> %s (%d bytes)\n", p, out, len(data))
 	return nil
 }
 
-func multiUpload(ctx context.Context, k8s *client.K8sClient, ns string, sources []string, dst string) error {
-	name, p := "", "/"
+func downloadDir(ctx context.Context, ac cpAgent, name, p, dst string, opts cpOptions) error {
+	data, _, err := ac.DownloadFile(ctx, p)
+	if err != nil {
+		return err
+	}
+	base := remoteBaseName(p)
+	target := localDirTarget(dst, base)
+	count, err := extractZip(data, target)
+	if err != nil {
+		return fmt.Errorf("extract directory %s:%s: %w", name, p, err)
+	}
+	fmt.Fprintf(opts.out, "Downloaded directory %s -> %s (%d files)\n", p, target, count)
+	return nil
+}
 
+func remoteIsDir(ctx context.Context, ac cpAgent, p string) (bool, error) {
+	clean := path.Clean("/" + p)
+	if clean == "/" {
+		return true, nil
+	}
+	listing, err := ac.ListFiles(ctx, path.Dir(clean))
+	if err != nil {
+		// Listing the parent can fail for files/missing paths; let the
+		// download attempt report a clear error.
+		return false, nil
+	}
+	base := path.Base(clean)
+	for _, entry := range listing.Entries {
+		if entry.Name == base {
+			return entry.IsDir, nil
+		}
+	}
+	return false, nil
+}
+
+func remoteBaseName(p string) string {
+	clean := path.Clean("/" + p)
+	if clean == "/" {
+		return ""
+	}
+	return path.Base(clean)
+}
+
+func localDirTarget(dst, base string) string {
+	if dst == "" || dst == "." {
+		if base == "" {
+			return "."
+		}
+		return base
+	}
+	if info, err := os.Stat(dst); err == nil && info.IsDir() {
+		if base == "" {
+			return dst
+		}
+		return filepath.Join(dst, base)
+	}
+	return dst
+}
+
+func extractZip(data []byte, dest string) (int, error) {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return 0, fmt.Errorf("open zip archive: %w", err)
+	}
+	if err := os.MkdirAll(dest, 0755); err != nil {
+		return 0, err
+	}
+	sep := string(filepath.Separator)
+	count := 0
+	for _, f := range zr.File {
+		clean := filepath.Clean(filepath.FromSlash(f.Name))
+		if clean == "." {
+			continue
+		}
+		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+sep) {
+			return count, fmt.Errorf("invalid archive entry %q", f.Name)
+		}
+		target := filepath.Join(dest, clean)
+		rel, err := filepath.Rel(dest, target)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+sep) {
+			return count, fmt.Errorf("invalid archive entry %q", f.Name)
+		}
+		perm := f.Mode().Perm()
+		if f.FileInfo().IsDir() {
+			if perm == 0 {
+				perm = 0755
+			}
+			if err := os.MkdirAll(target, perm); err != nil {
+				return count, err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			return count, err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return count, err
+		}
+		if perm == 0 {
+			perm = 0644
+		}
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm)
+		if err != nil {
+			_ = rc.Close()
+			return count, err
+		}
+		_, copyErr := io.Copy(out, rc)
+		closeErr := out.Close()
+		_ = rc.Close()
+		if copyErr != nil {
+			return count, copyErr
+		}
+		if closeErr != nil {
+			return count, closeErr
+		}
+		_ = os.Chmod(target, perm)
+		count++
+	}
+	return count, nil
+}
+
+func multiUpload(ctx context.Context, ns string, sources []string, dst string, opts cpOptions, factory cpAgentFactory) error {
+	name, p := "", "/"
 	if isRemote(dst) {
 		name, p = parseRemote(dst)
-	} else if len(sources) >= 1 {
+	} else if dst != "" {
 		// bare explorer name — upload to root
 		name = dst
 	}
-
+	if p == "" {
+		p = "/"
+	}
 	for _, src := range sources {
 		if isRemote(src) {
 			return fmt.Errorf("mixed source types: %q is a remote path", src)
 		}
-		if err := upload(ctx, k8s, ns, src, name, p); err != nil {
+		if err := upload(ctx, ns, src, name, p, opts, factory); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func upload(ctx context.Context, k8s *client.K8sClient, ns, src, name, dir string) error {
+func upload(ctx context.Context, ns, src, name, dir string, opts cpOptions, factory cpAgentFactory) error {
 	info, err := os.Stat(src)
 	if err != nil {
 		return fmt.Errorf("stat local file: %w", err)
 	}
-	if info.IsDir() {
-		return fmt.Errorf("directory upload not yet supported")
+	if info.IsDir() && !opts.recursive {
+		return fmt.Errorf("%s is a directory (use -r/--recursive to copy directories)", src)
 	}
 
-	ac, err := client.NewAgentClient(ctx, k8s, ns, name)
+	ac, err := factory(ctx, ns, name)
 	if err != nil {
 		return err
 	}
 	defer ac.Close()
 
-	if err := ac.UploadFile(ctx, dir, src); err != nil {
-		return err
+	if !info.IsDir() {
+		if err := ac.UploadFile(ctx, dir, src); err != nil {
+			return err
+		}
+		fmt.Fprintf(opts.out, "Uploaded %s -> %s:%s\n", src, name, dir)
+		return nil
 	}
-	fmt.Printf("Uploaded %s -> %s:%s\n", src, name, dir)
-	return nil
+
+	targetRoot := joinRemote(dir, filepath.Base(filepath.Clean(src)))
+	return filepath.WalkDir(src, func(localPath string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(src, localPath)
+		if err != nil {
+			return err
+		}
+		remotePath := targetRoot
+		if rel != "." {
+			remotePath = joinRemote(targetRoot, filepath.ToSlash(rel))
+		}
+		if d.IsDir() {
+			return ac.Mkdir(ctx, remotePath)
+		}
+		if err := ac.UploadFile(ctx, path.Dir(remotePath), localPath); err != nil {
+			return err
+		}
+		fmt.Fprintf(opts.out, "Uploaded %s -> %s:%s\n", localPath, name, remotePath)
+		return nil
+	})
+}
+
+func joinRemote(base, rel string) string {
+	if base == "" {
+		base = "/"
+	}
+	return path.Join(base, rel)
 }
