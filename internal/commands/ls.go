@@ -52,6 +52,7 @@ func NewLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 
 			recursive, _ := cmd.Flags().GetBool("recursive")
 			long, _ := cmd.Flags().GetBool("long")
+			human, _ := cmd.Flags().GetBool("human")
 			var resp *client.ListResponse
 			if recursive {
 				resp, err = listFilesRecursive(ctx, ac, p)
@@ -65,6 +66,7 @@ func NewLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 			return renderFileListWithOptions(cmd.OutOrStdout(), cleanRemotePath(p), resp, lsRenderOptions{
 				format: format,
 				long:   long,
+				human:  human,
 			})
 		},
 	}
@@ -72,6 +74,9 @@ func NewLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 	cmd.Flags().BoolP("recursive", "R", false, "List directories recursively")
 	cmd.Flags().BoolP("long", "l", false, "Long format with permissions, owner, group, size, and mtime")
 	cmd.Flags().BoolP("all", "a", false, "Show all entries (including hidden files)")
+	cmd.Flags().BoolP("human", "h", false, "Human-readable sizes (e.g. 1.5 KB)")
+	// Reserve --help without -h so -h can mean human-readable sizes.
+	cmd.Flags().Bool("help", false, "help for ls")
 	return cmd
 }
 
@@ -111,10 +116,36 @@ func listFilesRecursive(ctx context.Context, ac fileLister, root string) (*clien
 type lsRenderOptions struct {
 	format string
 	long   bool
+	human  bool
+}
+
+func humanSize(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	units := []string{"KB", "MB", "GB", "TB", "PB"}
+	val := float64(n)
+	for _, unit := range units {
+		val /= 1024
+		if val < 1024 || unit == units[len(units)-1] {
+			return fmt.Sprintf("%.1f %s", val, unit)
+		}
+	}
+	return fmt.Sprintf("%d B", n)
 }
 
 func renderFileList(w io.Writer, p string, resp *client.ListResponse, format string) error {
 	return renderFileListWithOptions(w, p, resp, lsRenderOptions{format: format})
+}
+
+func formatSize(size int64, isDir, human bool) string {
+	if isDir {
+		return "-"
+	}
+	if human {
+		return humanSize(size)
+	}
+	return fmt.Sprintf("%d", size)
 }
 
 func renderFileListWithOptions(w io.Writer, p string, resp *client.ListResponse, opts lsRenderOptions) error {
@@ -136,10 +167,7 @@ func renderFileListWithOptions(w io.Writer, p string, resp *client.ListResponse,
 	if opts.long {
 		fmt.Fprintln(tw, "PERMISSIONS\tOWNER\tGROUP\tSIZE\tMODIFIED\tNAME")
 		for _, e := range resp.Entries {
-			size := fmt.Sprintf("%d", e.Size)
-			if e.IsDir {
-				size = "-"
-			}
+			size := formatSize(e.Size, e.IsDir, opts.human)
 			mode := e.Mode
 			if mode == "" {
 				mode = e.Permissions
@@ -170,10 +198,7 @@ func renderFileListWithOptions(w io.Writer, p string, resp *client.ListResponse,
 		if e.IsDir {
 			typ = "dir"
 		}
-		size := fmt.Sprintf("%d", e.Size)
-		if e.IsDir {
-			size = "-"
-		}
+		size := formatSize(e.Size, e.IsDir, opts.human)
 		if opts.format == outputWide {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.Name, size, typ, e.ModTime, path.Join(p, e.Name))
 		} else {
