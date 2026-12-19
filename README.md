@@ -230,6 +230,22 @@ kubectl pvc tail my-pvc -n my-namespace /data/logs/app.log
 kubectl pvc tail my-pvc -n my-namespace /data/logs/app.log -n 50
 ```
 
+### Watch a file
+
+```bash
+# Print the last 10 lines, then follow new content (Ctrl+C to stop)
+kubectl pvc watch my-pvc -n my-namespace /data/logs/app.log
+
+# Only follow new content as it is appended
+kubectl pvc watch my-pvc -n my-namespace /data/logs/app.log -n 0
+
+# Adjust the polling interval (default 1s); follow is an alias for watch
+kubectl pvc follow my-pvc -n my-namespace /data/logs/app.log --interval 500ms
+```
+
+Files are polled, so new content appears after the polling interval. If the
+file is truncated or replaced, watching continues from the new contents.
+
 ### Delete files
 
 ```bash
