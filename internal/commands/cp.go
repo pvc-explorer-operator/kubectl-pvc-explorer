@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -29,6 +31,7 @@ type cpAgentFactory func(ctx context.Context, ns, name string) (cpAgent, error)
 
 type cpOptions struct {
 	recursive   bool
+	checksum    bool
 	out         io.Writer
 	progress    bool
 	progressOut io.Writer
@@ -65,6 +68,7 @@ Examples:
   kubectl pvc cp production-data:/logs/*.log ./logs/
   kubectl pvc cp -r ./logs production-data:/data/
   kubectl pvc cp -r production-data:/data/logs ./logs
+  kubectl pvc cp --checksum production-data:/data/file.txt backup-data:/backup/
   kubectl pvc cp production-data:/data/file.txt backup-data:/backup/
   kubectl pvc cp config/samples/* demo-cache -n demo`,
 		Args: cobra.MinimumNArgs(2),
@@ -72,6 +76,7 @@ Examples:
 			ns := resolveNamespace(cmd)
 
 			recursive, _ := cmd.Flags().GetBool("recursive")
+			checksum, _ := cmd.Flags().GetBool("checksum")
 
 			ctx, cancel, err := commandContext(cmd)
 			if err != nil {
@@ -92,6 +97,7 @@ Examples:
 			}
 			return runCp(ctx, ns, args, cpOptions{
 				recursive:   recursive,
+				checksum:    checksum,
 				out:         cmd.OutOrStdout(),
 				progress:    isTerminalWriter(cmd.OutOrStdout()),
 				progressOut: cmd.ErrOrStderr(),
@@ -99,6 +105,7 @@ Examples:
 		},
 	}
 	cmd.Flags().BoolP("recursive", "r", false, "Copy directories recursively")
+	cmd.Flags().Bool("checksum", false, "Verify transfers with SHA256 checksums")
 	return cmd
 }
 
@@ -234,6 +241,14 @@ func copyRemoteToRemote(ctx context.Context, ns, src, dst string, opts cpOptions
 		total = remoteFileSize(ctx, srcAC, cleanSrc)
 	}
 
+	var srcHash string
+	if opts.checksum {
+		srcHash, err = remoteFileSHA256(ctx, srcAC, cleanSrc)
+		if err != nil {
+			return fmt.Errorf("checksum source %s:%s: %w", srcName, srcPath, err)
+		}
+	}
+
 	rc, _, err := srcAC.DownloadStream(ctx, cleanSrc)
 	if err != nil {
 		return fmt.Errorf("download from source %s:%s: %w", srcName, srcPath, err)
@@ -254,6 +269,15 @@ func copyRemoteToRemote(ctx context.Context, ns, src, dst string, opts cpOptions
 		return fmt.Errorf("upload to destination %s:%s: %w", dstName, dstPath, uploadErr)
 	}
 	target := path.Join(dir, filename)
+	if opts.checksum {
+		dstHash, err := remoteFileSHA256(ctx, dstAC, target)
+		if err != nil {
+			return fmt.Errorf("checksum destination %s:%s: %w", dstName, target, err)
+		}
+		if err := verifyChecksums(opts, srcName+":"+cleanSrc, dstName+":"+target, srcHash, dstHash); err != nil {
+			return err
+		}
+	}
 	fmt.Fprintf(opts.out, "Copied %s:%s -> %s:%s (%d bytes)\n", srcName, cleanSrc, dstName, target, counter.n)
 	return nil
 }
@@ -310,6 +334,14 @@ func downloadFile(ctx context.Context, ac cpAgent, name, p, dst string, opts cpO
 	if opts.progress {
 		total = remoteFileSize(ctx, ac, clean)
 	}
+	var srcHash string
+	if opts.checksum {
+		var err error
+		srcHash, err = remoteFileSHA256(ctx, ac, clean)
+		if err != nil {
+			return fmt.Errorf("checksum source %s:%s: %w", name, clean, err)
+		}
+	}
 
 	rc, _, err := ac.DownloadStream(ctx, clean)
 	if err != nil {
@@ -344,6 +376,15 @@ func downloadFile(ctx context.Context, ac cpAgent, name, p, dst string, opts cpO
 	if closeErr != nil {
 		return closeErr
 	}
+	if opts.checksum {
+		dstHash, err := sha256File(out)
+		if err != nil {
+			return fmt.Errorf("checksum destination %s: %w", out, err)
+		}
+		if err := verifyChecksums(opts, name+":"+clean, out, srcHash, dstHash); err != nil {
+			return err
+		}
+	}
 	fmt.Fprintf(opts.out, "Downloaded %s -> %s (%d bytes)\n", p, out, n)
 	return nil
 }
@@ -355,9 +396,22 @@ func downloadDir(ctx context.Context, ac cpAgent, name, p, dst string, opts cpOp
 	}
 	base := remoteBaseName(p)
 	target := localDirTarget(dst, base)
-	count, err := extractZip(data, target)
+	count, hashes, err := extractZip(data, target, opts.checksum)
 	if err != nil {
 		return fmt.Errorf("extract directory %s:%s: %w", name, p, err)
+	}
+	if opts.checksum {
+		for rel, srcHash := range hashes {
+			localPath := filepath.Join(target, filepath.FromSlash(rel))
+			dstHash, err := sha256File(localPath)
+			if err != nil {
+				return fmt.Errorf("checksum destination %s: %w", localPath, err)
+			}
+			remotePath := joinRemote(cleanRemotePath(p), rel)
+			if err := verifyChecksums(opts, name+":"+remotePath, localPath, srcHash, dstHash); err != nil {
+				return err
+			}
+		}
 	}
 	fmt.Fprintf(opts.out, "Downloaded directory %s -> %s (%d files)\n", p, target, count)
 	return nil
@@ -422,13 +476,14 @@ func localDirTarget(dst, base string) string {
 	return dst
 }
 
-func extractZip(data []byte, dest string) (int, error) {
+func extractZip(data []byte, dest string, collectHashes bool) (int, map[string]string, error) {
+	hashes := map[string]string{}
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return 0, fmt.Errorf("open zip archive: %w", err)
+		return 0, hashes, fmt.Errorf("open zip archive: %w", err)
 	}
 	if err := os.MkdirAll(dest, 0755); err != nil {
-		return 0, err
+		return 0, hashes, err
 	}
 	sep := string(filepath.Separator)
 	count := 0
@@ -438,12 +493,12 @@ func extractZip(data []byte, dest string) (int, error) {
 			continue
 		}
 		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+sep) {
-			return count, fmt.Errorf("invalid archive entry %q", f.Name)
+			return count, hashes, fmt.Errorf("invalid archive entry %q", f.Name)
 		}
 		target := filepath.Join(dest, clean)
 		rel, err := filepath.Rel(dest, target)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+sep) {
-			return count, fmt.Errorf("invalid archive entry %q", f.Name)
+			return count, hashes, fmt.Errorf("invalid archive entry %q", f.Name)
 		}
 		perm := f.Mode().Perm()
 		if f.FileInfo().IsDir() {
@@ -451,16 +506,16 @@ func extractZip(data []byte, dest string) (int, error) {
 				perm = 0755
 			}
 			if err := os.MkdirAll(target, perm); err != nil {
-				return count, err
+				return count, hashes, err
 			}
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-			return count, err
+			return count, hashes, err
 		}
 		rc, err := f.Open()
 		if err != nil {
-			return count, err
+			return count, hashes, err
 		}
 		if perm == 0 {
 			perm = 0644
@@ -468,21 +523,29 @@ func extractZip(data []byte, dest string) (int, error) {
 		out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm)
 		if err != nil {
 			_ = rc.Close()
-			return count, err
+			return count, hashes, err
 		}
-		_, copyErr := io.Copy(out, rc)
+		var w io.Writer = out
+		hasher := sha256.New()
+		if collectHashes {
+			w = io.MultiWriter(out, hasher)
+		}
+		_, copyErr := io.Copy(w, rc)
 		closeErr := out.Close()
 		_ = rc.Close()
 		if copyErr != nil {
-			return count, copyErr
+			return count, hashes, copyErr
 		}
 		if closeErr != nil {
-			return count, closeErr
+			return count, hashes, closeErr
 		}
 		_ = os.Chmod(target, perm)
+		if collectHashes {
+			hashes[filepath.ToSlash(clean)] = hex.EncodeToString(hasher.Sum(nil))
+		}
 		count++
 	}
-	return count, nil
+	return count, hashes, nil
 }
 
 func multiUpload(ctx context.Context, ns string, sources []string, dst string, opts cpOptions, factory cpAgentFactory) error {
@@ -559,6 +622,13 @@ func uploadLocalFile(ctx context.Context, ac cpAgent, name, dir, localPath, disp
 	if err != nil {
 		return fmt.Errorf("stat local file: %w", err)
 	}
+	var srcHash string
+	if opts.checksum {
+		srcHash, err = sha256File(localPath)
+		if err != nil {
+			return fmt.Errorf("checksum source %s: %w", localPath, err)
+		}
+	}
 
 	reader := io.Reader(file)
 	bar := opts.newProgress("Uploading", info.Size())
@@ -571,6 +641,16 @@ func uploadLocalFile(ctx context.Context, ac cpAgent, name, dir, localPath, disp
 	}
 	if uploadErr != nil {
 		return uploadErr
+	}
+	if opts.checksum {
+		remotePath := path.Join(cleanRemotePath(dir), filepath.Base(localPath))
+		dstHash, err := remoteFileSHA256(ctx, ac, remotePath)
+		if err != nil {
+			return fmt.Errorf("checksum destination %s:%s: %w", name, remotePath, err)
+		}
+		if err := verifyChecksums(opts, localPath, name+":"+remotePath, srcHash, dstHash); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintf(opts.out, "Uploaded %s -> %s:%s\n", localPath, name, display)
 	return nil
