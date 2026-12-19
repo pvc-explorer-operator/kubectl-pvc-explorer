@@ -14,6 +14,24 @@ type ExplorerSummary struct {
 	AgentEndpoint string `json:"agentEndpoint,omitempty"`
 }
 
+type ScopeSummary struct {
+	Name           string `json:"name"`
+	NamespaceCount int    `json:"namespaceCount"`
+	ExplorerCount  int    `json:"explorerCount"`
+	DeletionPolicy string `json:"deletionPolicy,omitempty"`
+	DiscoveryMode  string `json:"discoveryMode,omitempty"`
+}
+
+func ToScopeSummary(s pvcv1.PVCExplorerScope) ScopeSummary {
+	return ScopeSummary{
+		Name:           s.Name,
+		NamespaceCount: s.Status.NamespaceCount,
+		ExplorerCount:  s.Status.ExplorerCount,
+		DeletionPolicy: string(s.Spec.DeletionPolicy),
+		DiscoveryMode:  string(s.Spec.Discovery.Mode),
+	}
+}
+
 func ToSummary(e pvcv1.PVCExplorer) ExplorerSummary {
 	return ExplorerSummary{
 		Name:          e.Name,

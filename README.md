@@ -147,6 +147,18 @@ kubectl pvc list -o json
 kubectl pvc list -o yaml
 ```
 
+### List PVCExplorerScopes
+
+PVCExplorerScope resources are cluster-scoped, so no `--namespace` flag is
+needed:
+
+```bash
+kubectl pvc scope list
+kubectl pvc scope list -o wide
+kubectl pvc scope list -o json
+kubectl pvc scope list -o yaml
+```
+
 ### Create a PVCExplorer
 
 ```bash
