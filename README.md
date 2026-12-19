@@ -345,6 +345,21 @@ Transfers larger than 1 MiB show a progress bar with bytes transferred, speed,
 and ETA on stderr when stdout is a terminal. The bar is not shown when stdout is
 redirected or piped.
 
+Remote source globs are expanded by listing directories on the agent:
+
+```bash
+# Download all matching files into an existing local directory
+kubectl pvc cp my-pvc:/data/logs/*.log ./logs/
+
+# Match a single character or character class, and nested path segments
+kubectl pvc cp my-pvc:/data/logs/app?.log ./logs/
+kubectl pvc cp my-pvc:/data/logs/app[0-9].log ./logs/
+kubectl pvc cp my-pvc:/data/*/app.log ./logs/
+
+# Glob between explorers (destination must be a directory or end with /)
+kubectl pvc cp production-data:/data/logs/*.log backup-data:/backup/
+```
+
 ### Execute commands in the agent pod
 
 ```bash
