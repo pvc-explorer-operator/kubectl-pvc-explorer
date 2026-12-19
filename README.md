@@ -250,6 +250,10 @@ kubectl pvc ls -la my-pvc -n my-namespace /data/logs
 kubectl pvc ls -h my-pvc -n my-namespace /data/logs
 kubectl pvc ls -lh my-pvc -n my-namespace /data/logs
 
+# Sort by name (default), size, or modification time
+kubectl pvc ls --sort=size my-pvc -n my-namespace /data/logs
+kubectl pvc ls -l --sort=time my-pvc -n my-namespace /data/logs
+
 # Structured / detailed output
 kubectl pvc ls my-pvc -n my-namespace /data/logs -o wide
 kubectl pvc ls my-pvc -n my-namespace /data/logs -o json
