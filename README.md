@@ -360,6 +360,18 @@ kubectl pvc cp my-pvc:/data/*/app.log ./logs/
 kubectl pvc cp production-data:/data/logs/*.log backup-data:/backup/
 ```
 
+Verify transfer integrity with SHA256 checksums:
+
+```bash
+kubectl pvc cp --checksum ./local-file.txt my-pvc:/data/local-file.txt
+kubectl pvc cp --checksum my-pvc:/data/file.txt ./local-file.txt
+```
+
+With `--checksum`, the source SHA256 is computed before the transfer and the
+destination SHA256 is computed after it. A mismatch prints a warning and causes
+the command to exit non-zero. For recursive directory copies, each file is
+verified.
+
 ### Execute commands in the agent pod
 
 ```bash

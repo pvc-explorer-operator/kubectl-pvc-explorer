@@ -17,13 +17,15 @@ import (
 )
 
 type fakeRemote struct {
-	files       map[string][]byte
-	dirs        map[string]bool
-	uploads     []string
-	mkdirs      []string
-	closes      int
-	streamReads int
-	failUpload  error
+	files        map[string][]byte
+	dirs         map[string]bool
+	uploads      []string
+	mkdirs       []string
+	closes       int
+	streamReads  int
+	failUpload   error
+	uploadHook   func([]byte) []byte
+	downloadHook func(call int, data []byte) []byte
 }
 
 func newFakeRemote() *fakeRemote {
@@ -56,6 +58,9 @@ func (f *fakeRemote) UploadStream(_ context.Context, dir, filename string, r io.
 	if err != nil {
 		return err
 	}
+	if f.uploadHook != nil {
+		data = f.uploadHook(data)
+	}
 	target := path.Join(cleanRemote(dir), filename)
 	f.ensureDir(path.Dir(target))
 	f.files[target] = data
@@ -78,6 +83,9 @@ func (f *fakeRemote) DownloadStream(_ context.Context, p string) (io.ReadCloser,
 		return nil, "", err
 	}
 	f.streamReads++
+	if f.downloadHook != nil {
+		data = f.downloadHook(f.streamReads, data)
+	}
 	return io.NopCloser(bytes.NewReader(data)), disp, nil
 }
 
@@ -336,7 +344,7 @@ func TestExtractZipRejectsTraversal(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
-	if _, err := extractZip(buf.Bytes(), dst); err == nil {
+	if _, _, err := extractZip(buf.Bytes(), dst, true); err == nil {
 		t.Fatal("expected traversal error")
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(dst), "escape.txt")); !os.IsNotExist(err) {
@@ -816,6 +824,174 @@ func TestCpUploadLargeProgressDisabled(t *testing.T) {
 	if progress.Len() != 0 {
 		t.Fatalf("expected no progress when disabled, got %q", progress.String())
 	}
+}
+
+func TestCpChecksumUpload(t *testing.T) {
+	t.Run("verified", func(t *testing.T) {
+		localFile := filepath.Join(t.TempDir(), "file.txt")
+		mustWrite(t, localFile, "hello checksum")
+		remote := newFakeRemote()
+		var out, errOut bytes.Buffer
+		err := runCp(context.Background(), "ns", []string{localFile, "demo:/data/"},
+			cpOptions{out: &out, checksum: true, progressOut: &errOut}, fakeCpFactory(remote))
+		if err != nil {
+			t.Fatalf("runCp: %v", err)
+		}
+		if got := string(remote.files["/data/file.txt"]); got != "hello checksum" {
+			t.Fatalf("remote content = %q", got)
+		}
+		if errOut.Len() != 0 {
+			t.Fatalf("unexpected warning: %q", errOut.String())
+		}
+	})
+
+	t.Run("mismatch", func(t *testing.T) {
+		localFile := filepath.Join(t.TempDir(), "file.txt")
+		mustWrite(t, localFile, "hello checksum")
+		remote := newFakeRemote()
+		remote.uploadHook = func(data []byte) []byte {
+			cp := append([]byte(nil), data...)
+			if len(cp) > 0 {
+				cp[0] ^= 0xff
+			}
+			return cp
+		}
+		var out, errOut bytes.Buffer
+		err := runCp(context.Background(), "ns", []string{localFile, "demo:/data/"},
+			cpOptions{out: &out, checksum: true, progressOut: &errOut}, fakeCpFactory(remote))
+		if err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+			t.Fatalf("expected checksum mismatch, got %v", err)
+		}
+		if !strings.Contains(errOut.String(), "WARNING: checksum mismatch") {
+			t.Fatalf("expected warning, got %q", errOut.String())
+		}
+	})
+}
+
+func TestCpChecksumDownload(t *testing.T) {
+	t.Run("verified", func(t *testing.T) {
+		remote := newFakeRemote()
+		remote.ensureDir("/data")
+		remote.files["/data/file.txt"] = []byte("hello checksum")
+		dst := t.TempDir()
+		var out, errOut bytes.Buffer
+		err := runCp(context.Background(), "ns", []string{"demo:/data/file.txt", dst},
+			cpOptions{out: &out, checksum: true, progressOut: &errOut}, fakeCpFactory(remote))
+		if err != nil {
+			t.Fatalf("runCp: %v", err)
+		}
+		if got := mustRead(t, filepath.Join(dst, "file.txt")); got != "hello checksum" {
+			t.Fatalf("local content = %q", got)
+		}
+		if errOut.Len() != 0 {
+			t.Fatalf("unexpected warning: %q", errOut.String())
+		}
+	})
+
+	t.Run("mismatch", func(t *testing.T) {
+		remote := newFakeRemote()
+		remote.ensureDir("/data")
+		remote.files["/data/file.txt"] = []byte("hello checksum")
+		// Call 1 is the source checksum; call 2 is the transfer itself.
+		remote.downloadHook = func(call int, data []byte) []byte {
+			if call == 2 {
+				cp := append([]byte(nil), data...)
+				cp[0] ^= 0xff
+				return cp
+			}
+			return data
+		}
+		dst := t.TempDir()
+		var out, errOut bytes.Buffer
+		err := runCp(context.Background(), "ns", []string{"demo:/data/file.txt", dst},
+			cpOptions{out: &out, checksum: true, progressOut: &errOut}, fakeCpFactory(remote))
+		if err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+			t.Fatalf("expected checksum mismatch, got %v", err)
+		}
+		if !strings.Contains(errOut.String(), "WARNING: checksum mismatch") {
+			t.Fatalf("expected warning, got %q", errOut.String())
+		}
+	})
+}
+
+func TestCpChecksumRemoteToRemote(t *testing.T) {
+	t.Run("verified", func(t *testing.T) {
+		src := newFakeRemote()
+		src.files["/data/a.txt"] = []byte("payload")
+		dst := newFakeRemote()
+		var out, errOut bytes.Buffer
+		err := runCp(context.Background(), "ns", []string{"source:/data/a.txt", "dest:/backup/"},
+			cpOptions{out: &out, checksum: true, progressOut: &errOut},
+			fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst}))
+		if err != nil {
+			t.Fatalf("runCp: %v", err)
+		}
+		if got := string(dst.files["/backup/a.txt"]); got != "payload" {
+			t.Fatalf("dest content = %q", got)
+		}
+		if errOut.Len() != 0 {
+			t.Fatalf("unexpected warning: %q", errOut.String())
+		}
+	})
+
+	t.Run("mismatch", func(t *testing.T) {
+		src := newFakeRemote()
+		src.files["/data/a.txt"] = []byte("payload")
+		dst := newFakeRemote()
+		dst.uploadHook = func(data []byte) []byte {
+			cp := append([]byte(nil), data...)
+			cp[0] ^= 0xff
+			return cp
+		}
+		var out, errOut bytes.Buffer
+		err := runCp(context.Background(), "ns", []string{"source:/data/a.txt", "dest:/backup/"},
+			cpOptions{out: &out, checksum: true, progressOut: &errOut},
+			fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst}))
+		if err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+			t.Fatalf("expected checksum mismatch, got %v", err)
+		}
+		if !strings.Contains(errOut.String(), "WARNING: checksum mismatch") {
+			t.Fatalf("expected warning, got %q", errOut.String())
+		}
+	})
+}
+
+func TestCpChecksumDirectories(t *testing.T) {
+	t.Run("upload", func(t *testing.T) {
+		src := t.TempDir()
+		mustWrite(t, filepath.Join(src, "a.txt"), "alpha")
+		mustWrite(t, filepath.Join(src, "sub", "b.txt"), "beta")
+		remote := newFakeRemote()
+		var out, errOut bytes.Buffer
+		err := runCp(context.Background(), "ns", []string{src, "demo:/data/"},
+			cpOptions{recursive: true, checksum: true, out: &out, progressOut: &errOut}, fakeCpFactory(remote))
+		if err != nil {
+			t.Fatalf("runCp: %v", err)
+		}
+		if errOut.Len() != 0 {
+			t.Fatalf("unexpected warning: %q", errOut.String())
+		}
+	})
+
+	t.Run("download", func(t *testing.T) {
+		remote := newFakeRemote()
+		remote.ensureDir("/data/logs/sub")
+		remote.files["/data/logs/a.txt"] = []byte("alpha")
+		remote.files["/data/logs/sub/b.txt"] = []byte("beta")
+		dst := filepath.Join(t.TempDir(), "logs")
+		var out, errOut bytes.Buffer
+		err := runCp(context.Background(), "ns", []string{"demo:/data/logs", dst},
+			cpOptions{recursive: true, checksum: true, out: &out, progressOut: &errOut}, fakeCpFactory(remote))
+		if err != nil {
+			t.Fatalf("runCp: %v", err)
+		}
+		if got := mustRead(t, filepath.Join(dst, "sub", "b.txt")); got != "beta" {
+			t.Fatalf("local content = %q", got)
+		}
+		if errOut.Len() != 0 {
+			t.Fatalf("unexpected warning: %q", errOut.String())
+		}
+	})
 }
 
 func mustWrite(t *testing.T, p, content string) {
