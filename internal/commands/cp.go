@@ -57,6 +57,10 @@ func (o cpOptions) newProgress(label string, total int64) *progressBar {
 }
 
 func NewCpCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
+	return newCpCmd(getK8s, nil)
+}
+
+func newCpCmd(getK8s func() (*client.K8sClient, error), factoryOverride cpAgentFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cp <src>... <dst>",
 		Short: "Copy files between local and PVCExplorer",
@@ -95,15 +99,18 @@ Examples:
 			defer cancel()
 
 			var k8s *client.K8sClient
-			factory := func(ctx context.Context, _, name string) (cpAgent, error) {
-				if k8s == nil {
-					var err error
-					k8s, err = getK8s()
-					if err != nil {
-						return nil, err
+			factory := factoryOverride
+			if factory == nil {
+				factory = func(ctx context.Context, _, name string) (cpAgent, error) {
+					if k8s == nil {
+						var err error
+						k8s, err = getK8s()
+						if err != nil {
+							return nil, err
+						}
 					}
+					return client.NewAgentClient(ctx, k8s, ns, name)
 				}
-				return client.NewAgentClient(ctx, k8s, ns, name)
 			}
 			return runCp(ctx, ns, args, cpOptions{
 				recursive:   recursive,

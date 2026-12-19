@@ -18,7 +18,18 @@ type fileLister interface {
 	ListFiles(ctx context.Context, p string) (*client.ListResponse, error)
 }
 
+type lsAgent interface {
+	fileLister
+	Close()
+}
+
+type lsAgentFactory func(ctx context.Context, k8s *client.K8sClient, ns, name string) (lsAgent, error)
+
 func NewLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
+	return newLsCmd(getK8s, nil)
+}
+
+func newLsCmd(getK8s func() (*client.K8sClient, error), agentFactory lsAgentFactory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ls <name> [path]",
 		Short: "List files in a PVCExplorer",
@@ -52,7 +63,13 @@ func NewLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				return err
 			}
 
-			ac, err := client.NewAgentClient(ctx, k8s, ns, name)
+			factory := agentFactory
+			if factory == nil {
+				factory = func(ctx context.Context, k8s *client.K8sClient, ns, name string) (lsAgent, error) {
+					return client.NewAgentClient(ctx, k8s, ns, name)
+				}
+			}
+			ac, err := factory(ctx, k8s, ns, name)
 			if err != nil {
 				return err
 			}

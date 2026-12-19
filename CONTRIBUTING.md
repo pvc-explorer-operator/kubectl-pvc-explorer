@@ -93,6 +93,26 @@ The release workflow enforces this by validating tag names against an allowlist 
 
 ---
 
+## Integration tests
+
+Integration tests use controller-runtime's `envtest` (a real kube-apiserver and
+etcd, no kubelet/agent pods). Install the test binaries once:
+
+```bash
+go install sigs.k8s.io/controller-runtime/tools/setup-envtest@latest
+export KUBEBUILDER_ASSETS="$(setup-envtest use -p path)"
+```
+
+Then run:
+
+```bash
+make test-integration
+```
+
+The workflow test exercises `wake`, `cp`, `ls`, and `sleep` end-to-end against
+the API server, using an in-memory agent stub for file endpoints. If envtest
+assets are not available the test is skipped with instructions.
+
 ## Development setup
 
 **Prerequisites:** Go 1.26+, [kind](https://kind.sigs.k8s.io/).
