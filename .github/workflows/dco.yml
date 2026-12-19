@@ -1,0 +1,76 @@
+name: DCO
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    name: dco
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify DCO sign-off
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          for sha in "$BASE_SHA" "$HEAD_SHA"; do
+            if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Invalid commit SHA in event payload: $sha" >&2
+              exit 1
+            fi
+          done
+          for sha in "$BASE_SHA" "$HEAD_SHA"; do
+            if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "$sha"
+            fi
+          done
+          BASE_SHA="$BASE_SHA" HEAD_SHA="$HEAD_SHA" python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          base = os.environ["BASE_SHA"]
+          head = os.environ["HEAD_SHA"]
+          shas = subprocess.check_output(
+              ["git", "rev-list", "--no-merges", f"{base}..{head}"], text=True
+          ).split()
+
+          signed_re = re.compile(r"(?im)^Signed-off-by:\s*(.+?)\s*<([^>]+)>\s*$")
+          failed = []
+          for sha in shas:
+              info = subprocess.check_output(
+                  ["git", "show", "-s", "--format=%an%x00%ae%x00%cn%x00%ce%x00%B", sha],
+                  text=True,
+              )
+              parts = info.split("\0", 4)
+              author_name, author_email, committer_name, committer_email, body = parts
+              signoffs = [(name.strip(), email.strip().lower()) for name, email in signed_re.findall(body)]
+              identities = {
+                  (author_name.strip(), author_email.strip().lower()),
+                  (committer_name.strip(), committer_email.strip().lower()),
+              }
+              if not any(signoff in identities for signoff in signoffs):
+                  failed.append((sha, author_name, author_email))
+
+          if failed:
+              print("Commits missing a matching Signed-off-by trailer:", file=sys.stderr)
+              for sha, name, email in failed:
+                  print(f"  {sha} ({name} <{email}>)", file=sys.stderr)
+              print(
+                  "Amend each commit with `git commit --amend -s` or run "
+                  "`git rebase --signoff <base>` and force-push.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          print(f"DCO check passed for {len(shas)} commit(s).")
+          PY
