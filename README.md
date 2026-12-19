@@ -238,6 +238,10 @@ kubectl pvc ls my-pvc -n my-namespace
 # List specific path
 kubectl pvc ls my-pvc -n my-namespace /data/logs
 
+# Recursively list all files and directories
+kubectl pvc ls -R my-pvc -n my-namespace /data
+kubectl pvc ls --recursive my-pvc -n my-namespace /data
+
 # Structured / detailed output
 kubectl pvc ls my-pvc -n my-namespace /data/logs -o wide
 kubectl pvc ls my-pvc -n my-namespace /data/logs -o json
