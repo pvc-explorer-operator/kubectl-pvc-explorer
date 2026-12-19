@@ -9,6 +9,7 @@ import (
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/client"
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/commands"
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/config"
+	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/logging"
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -43,6 +44,13 @@ func resolveContextName(flagContext string, cfg *config.Config) string {
 		return cfg.Context
 	}
 	return ""
+}
+
+func resolveVerbose(cfg *config.Config, verboseFlag, debugFlag bool) bool {
+	if verboseFlag || debugFlag {
+		return true
+	}
+	return cfg != nil && cfg.Verbose
 }
 
 func newKubeConfig(kubeconfigPath, contextName string) clientcmd.ClientConfig {
@@ -127,6 +135,9 @@ var rootCmd = &cobra.Command{
 		if cmd.Flags().Changed("retries") && retries < 1 {
 			return fmt.Errorf("--retries must be positive, got %d", retries)
 		}
+		verbose, _ := cmd.Flags().GetBool("verbose")
+		debug, _ := cmd.Flags().GetBool("debug")
+		logging.SetEnabled(resolveVerbose(cfg, verbose, debug))
 		return nil
 	},
 }
@@ -152,6 +163,8 @@ func init() {
 	rootCmd.PersistentFlags().String("context", "", "Kubeconfig context to use (default: current-context)")
 	rootCmd.PersistentFlags().Duration("timeout", 0, "Timeout for Kubernetes API and agent requests (e.g. 30s; 0 = no timeout)")
 	rootCmd.PersistentFlags().Int("retries", 0, "Maximum attempts for transient API failures (default 3; 0 = config/default)")
+	rootCmd.PersistentFlags().Bool("verbose", false, "Enable debug logging")
+	rootCmd.PersistentFlags().Bool("debug", false, "Enable debug logging (alias for --verbose)")
 
 	rootCmd.AddCommand(commands.NewListCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewCreateCmd(getK8sClient))
