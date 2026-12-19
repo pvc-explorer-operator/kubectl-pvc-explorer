@@ -58,6 +58,22 @@ func (c *K8sClient) ListExplorers(ctx context.Context, namespace string) ([]pvcv
 	return items, nil
 }
 
+func (c *K8sClient) ListScopes(ctx context.Context) ([]pvcv1.PVCExplorerScope, error) {
+	var items []pvcv1.PVCExplorerScope
+	err := c.retry(ctx, func() error {
+		var list pvcv1.PVCExplorerScopeList
+		if err := c.List(ctx, &list); err != nil {
+			return err
+		}
+		items = list.Items
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list scopes: %w", err)
+	}
+	return items, nil
+}
+
 func (c *K8sClient) CreateExplorer(ctx context.Context, e *pvcv1.PVCExplorer) error {
 	err := c.retry(ctx, func() error {
 		return c.Create(ctx, e)

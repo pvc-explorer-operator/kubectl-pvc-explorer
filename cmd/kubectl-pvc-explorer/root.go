@@ -188,6 +188,7 @@ func init() {
 	rootCmd.PersistentFlags().Bool("no-update-check", false, "Disable checking for newer plugin releases")
 
 	rootCmd.AddCommand(commands.NewListCmd(getK8sClient))
+	rootCmd.AddCommand(commands.NewScopeCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewCreateCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewWakeCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewSleepCmd(getK8sClient))
