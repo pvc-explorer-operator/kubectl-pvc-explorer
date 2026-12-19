@@ -104,7 +104,11 @@ currently mounted read-only. This is not supported for read-only PVCs
 			defer state.Release()
 
 			timeout, _ := cmd.Flags().GetDuration(timeoutFlag)
-			pfs := pathfs.NewPathNodeFs(pvcfs.New(ac, readonly, timeout), nil)
+			cacheTTL, _ := cmd.Flags().GetDuration("cache-ttl")
+			if cacheTTL < 0 {
+				return fmt.Errorf("--cache-ttl must be >= 0")
+			}
+			pfs := pathfs.NewPathNodeFs(pvcfs.NewWithCacheTTL(ac, readonly, timeout, cacheTTL), nil)
 
 			server, _, err := nodefs.MountRoot(mountpoint, pfs.Root(), &nodefs.Options{})
 			if err != nil {
@@ -133,6 +137,7 @@ currently mounted read-only. This is not supported for read-only PVCs
 		},
 	}
 	cmd.Flags().Bool("readwrite", false, "Force read-write mount even if the explorer is read-only")
+	cmd.Flags().Duration("cache-ttl", pvcfs.DefaultCacheTTL, "Cache directory and file contents for this duration (0 disables caching)")
 	return cmd
 }
 

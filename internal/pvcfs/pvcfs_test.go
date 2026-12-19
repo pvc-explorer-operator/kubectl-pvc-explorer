@@ -15,19 +15,21 @@ import (
 )
 
 type fakeAgent struct {
-	mu          sync.Mutex
-	files       map[string][]byte
-	dirs        map[string]bool
-	listErr     error
-	downloadErr error
-	writeErr    error
-	mkdirErr    error
-	removeErr   error
-	renameErr   error
-	writes      []string
-	mkdirs      []string
-	removes     []string
-	renames     [][2]string
+	mu            sync.Mutex
+	files         map[string][]byte
+	dirs          map[string]bool
+	listCalls     int
+	downloadCalls int
+	listErr       error
+	downloadErr   error
+	writeErr      error
+	mkdirErr      error
+	removeErr     error
+	renameErr     error
+	writes        []string
+	mkdirs        []string
+	removes       []string
+	renames       [][2]string
 }
 
 func newFakeAgent() *fakeAgent {
@@ -40,6 +42,7 @@ func newFakeAgent() *fakeAgent {
 func (a *fakeAgent) ListFiles(_ context.Context, p string) (*client.ListResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.listCalls++
 	if a.listErr != nil {
 		return nil, a.listErr
 	}
@@ -68,6 +71,7 @@ func (a *fakeAgent) ListFiles(_ context.Context, p string) (*client.ListResponse
 func (a *fakeAgent) DownloadFile(_ context.Context, p string) ([]byte, string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.downloadCalls++
 	if a.downloadErr != nil {
 		return nil, "", a.downloadErr
 	}
@@ -130,7 +134,7 @@ func (a *fakeAgent) RenamePath(_ context.Context, from, to string) error {
 
 func TestWritePersistsAndReadsBack(t *testing.T) {
 	agent := newFakeAgent()
-	fs := newWithAgent(agent, false, time.Second)
+	fs := newWithAgent(agent, false, time.Second, 0)
 	f, status := fs.Open("existing.txt", syscall.O_RDWR, nil)
 	if status != fuse.OK {
 		t.Fatalf("open status = %v", status)
@@ -154,7 +158,7 @@ func TestWritePersistsAndReadsBack(t *testing.T) {
 
 func TestWriteAtOffsetExtendsWithZeros(t *testing.T) {
 	agent := newFakeAgent()
-	fs := newWithAgent(agent, false, 0)
+	fs := newWithAgent(agent, false, 0, 0)
 	f, status := fs.Create("new.bin", syscall.O_RDWR|syscall.O_CREAT, 0644, nil)
 	if status != fuse.OK {
 		t.Fatalf("create status = %v", status)
@@ -170,7 +174,7 @@ func TestWriteAtOffsetExtendsWithZeros(t *testing.T) {
 
 func TestCreateTruncatesAndCreatesFile(t *testing.T) {
 	agent := newFakeAgent()
-	fs := newWithAgent(agent, false, 0)
+	fs := newWithAgent(agent, false, 0, 0)
 	f, status := fs.Create("created.txt", 0, 0644, nil)
 	if status != fuse.OK {
 		t.Fatalf("create status = %v", status)
@@ -188,7 +192,7 @@ func TestCreateTruncatesAndCreatesFile(t *testing.T) {
 
 func TestMkdirRemoveRename(t *testing.T) {
 	agent := newFakeAgent()
-	fs := newWithAgent(agent, false, 0)
+	fs := newWithAgent(agent, false, 0, 0)
 	if status := fs.Mkdir("newdir", 0755, nil); status != fuse.OK {
 		t.Fatalf("mkdir status = %v", status)
 	}
@@ -217,7 +221,7 @@ func TestMkdirRemoveRename(t *testing.T) {
 
 func TestTruncate(t *testing.T) {
 	agent := newFakeAgent()
-	fs := newWithAgent(agent, false, 0)
+	fs := newWithAgent(agent, false, 0, 0)
 	if status := fs.Truncate("existing.txt", 2, nil); status != fuse.OK {
 		t.Fatalf("truncate shrink status = %v", status)
 	}
@@ -235,7 +239,7 @@ func TestTruncate(t *testing.T) {
 
 func TestReadOnlyReturnsEROFS(t *testing.T) {
 	agent := newFakeAgent()
-	fs := newWithAgent(agent, true, 0)
+	fs := newWithAgent(agent, true, 0, 0)
 	if _, status := fs.Open("existing.txt", syscall.O_RDWR, nil); status != fuse.EROFS {
 		t.Fatalf("open rw status = %v", status)
 	}
@@ -276,7 +280,7 @@ func TestAgentErrorsMapToEIO(t *testing.T) {
 	agent.mkdirErr = errors.New("boom")
 	agent.removeErr = errors.New("boom")
 	agent.renameErr = errors.New("boom")
-	fs := newWithAgent(agent, false, 0)
+	fs := newWithAgent(agent, false, 0, 0)
 	if _, status := fs.Create("new.txt", 0, 0644, nil); status != fuse.EIO {
 		t.Fatalf("create err status = %v", status)
 	}
@@ -298,7 +302,7 @@ func TestAgentErrorsMapToEIO(t *testing.T) {
 
 func TestGetAttrAndOpenDir(t *testing.T) {
 	agent := newFakeAgent()
-	fs := newWithAgent(agent, false, 0)
+	fs := newWithAgent(agent, false, 0, 0)
 	if status := fs.Mkdir("sub", 0755, nil); status != fuse.OK {
 		t.Fatalf("mkdir status = %v", status)
 	}
@@ -323,5 +327,163 @@ func TestGetAttrAndOpenDir(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(names, ","), "existing.txt") {
 		t.Fatalf("root entries = %v", names)
+	}
+}
+
+func TestDirectoryCacheTTLAndExpiry(t *testing.T) {
+	agent := newFakeAgent()
+	fs := newWithAgent(agent, false, 0, time.Minute)
+	now := time.Unix(1000, 0)
+	fs.now = func() time.Time { return now }
+
+	if _, status := fs.GetAttr("existing.txt", nil); status != fuse.OK {
+		t.Fatalf("GetAttr status = %v", status)
+	}
+	if _, status := fs.OpenDir("", nil); status != fuse.OK {
+		t.Fatalf("OpenDir status = %v", status)
+	}
+	if agent.listCalls != 1 {
+		t.Fatalf("list calls = %d, want 1 (cached)", agent.listCalls)
+	}
+
+	now = now.Add(2 * time.Minute)
+	if _, status := fs.OpenDir("", nil); status != fuse.OK {
+		t.Fatalf("OpenDir after expiry status = %v", status)
+	}
+	if agent.listCalls != 2 {
+		t.Fatalf("list calls after expiry = %d, want 2", agent.listCalls)
+	}
+}
+
+func TestFileContentCache(t *testing.T) {
+	agent := newFakeAgent()
+	fs := newWithAgent(agent, false, 0, time.Minute)
+	now := time.Unix(1000, 0)
+	fs.now = func() time.Time { return now }
+
+	readFile := func() string {
+		f, status := fs.Open("existing.txt", syscall.O_RDONLY, nil)
+		if status != fuse.OK {
+			t.Fatalf("open status = %v", status)
+		}
+		res, status := f.Read(make([]byte, 20), 0)
+		if status != fuse.OK {
+			t.Fatalf("read status = %v", status)
+		}
+		data, _ := res.Bytes(nil)
+		return string(data)
+	}
+
+	if got := readFile(); got != "hello" {
+		t.Fatalf("read = %q", got)
+	}
+	if got := readFile(); got != "hello" {
+		t.Fatalf("second read = %q", got)
+	}
+	if agent.downloadCalls != 1 {
+		t.Fatalf("download calls = %d, want 1 (cached)", agent.downloadCalls)
+	}
+
+	now = now.Add(2 * time.Minute)
+	if got := readFile(); got != "hello" {
+		t.Fatalf("read after expiry = %q", got)
+	}
+	if agent.downloadCalls != 2 {
+		t.Fatalf("download calls after expiry = %d, want 2", agent.downloadCalls)
+	}
+}
+
+func TestCacheDisabledWhenTTLZero(t *testing.T) {
+	agent := newFakeAgent()
+	fs := newWithAgent(agent, false, 0, 0)
+	if _, status := fs.OpenDir("", nil); status != fuse.OK {
+		t.Fatalf("OpenDir status = %v", status)
+	}
+	if _, status := fs.OpenDir("", nil); status != fuse.OK {
+		t.Fatalf("OpenDir status = %v", status)
+	}
+	if agent.listCalls != 2 {
+		t.Fatalf("list calls = %d, want 2 (cache disabled)", agent.listCalls)
+	}
+	f1, _ := fs.Open("existing.txt", syscall.O_RDONLY, nil)
+	f2, _ := fs.Open("existing.txt", syscall.O_RDONLY, nil)
+	_, _ = f1.Read(make([]byte, 10), 0)
+	_, _ = f2.Read(make([]byte, 10), 0)
+	if agent.downloadCalls != 2 {
+		t.Fatalf("download calls = %d, want 2 (cache disabled)", agent.downloadCalls)
+	}
+}
+
+func TestCacheInvalidatedOnWrites(t *testing.T) {
+	agent := newFakeAgent()
+	fs := newWithAgent(agent, false, 0, time.Minute)
+
+	// Prime directory and file caches.
+	if _, status := fs.OpenDir("", nil); status != fuse.OK {
+		t.Fatalf("OpenDir status = %v", status)
+	}
+	f, status := fs.Open("existing.txt", syscall.O_RDWR, nil)
+	if status != fuse.OK {
+		t.Fatalf("Open status = %v", status)
+	}
+	if _, status := f.Read(make([]byte, 10), 0); status != fuse.OK {
+		t.Fatalf("Read status = %v", status)
+	}
+	if agent.listCalls != 1 || agent.downloadCalls != 1 {
+		t.Fatalf("primed calls list=%d download=%d", agent.listCalls, agent.downloadCalls)
+	}
+
+	if _, status := f.Write([]byte("!"), 0); status != fuse.OK {
+		t.Fatalf("Write status = %v", status)
+	}
+	if _, status := fs.OpenDir("", nil); status != fuse.OK {
+		t.Fatalf("OpenDir after write status = %v", status)
+	}
+	if agent.listCalls != 2 {
+		t.Fatalf("directory cache not invalidated on write: list calls=%d", agent.listCalls)
+	}
+	f2, _ := fs.Open("existing.txt", syscall.O_RDONLY, nil)
+	res, status := f2.Read(make([]byte, 10), 0)
+	if status != fuse.OK {
+		t.Fatalf("Read after write status = %v", status)
+	}
+	data, _ := res.Bytes(nil)
+	if string(data) != "!ello" {
+		t.Fatalf("content after write = %q, want !ello", data)
+	}
+	if agent.downloadCalls != 2 {
+		t.Fatalf("file cache not invalidated on write: download calls=%d", agent.downloadCalls)
+	}
+
+	// Other mutations invalidate as well.
+	for name, fn := range map[string]func() fuse.Status{
+		"mkdir":    func() fuse.Status { return fs.Mkdir("newdir", 0755, nil) },
+		"unlink":   func() fuse.Status { return fs.Unlink("existing.txt", nil) },
+		"rmdir":    func() fuse.Status { return fs.Rmdir("dir", nil) },
+		"rename":   func() fuse.Status { return fs.Rename("existing.txt", "x.txt", nil) },
+		"truncate": func() fuse.Status { return fs.Truncate("existing.txt", 1, nil) },
+	} {
+		if name == "rename" {
+			agent.files["/existing.txt"] = []byte("hello")
+		}
+		if name == "unlink" || name == "rename" || name == "truncate" {
+			agent.files["/existing.txt"] = []byte("hello")
+		}
+		if name == "rmdir" {
+			agent.dirs["/dir"] = true
+		}
+		if _, status := fs.OpenDir("", nil); status != fuse.OK {
+			t.Fatalf("OpenDir before %s status = %v", name, status)
+		}
+		before := agent.listCalls
+		if status := fn(); status != fuse.OK {
+			t.Fatalf("%s status = %v", name, status)
+		}
+		if _, status := fs.OpenDir("", nil); status != fuse.OK {
+			t.Fatalf("OpenDir after %s status = %v", name, status)
+		}
+		if agent.listCalls == before {
+			t.Fatalf("%s did not invalidate directory cache", name)
+		}
 	}
 }
