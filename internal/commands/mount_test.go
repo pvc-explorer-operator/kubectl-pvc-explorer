@@ -1,6 +1,8 @@
 package commands
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -86,5 +88,30 @@ func TestDetectFUSE(t *testing.T) {
 	}
 	if err := detectFUSE("freebsd", existsIn()); err != nil {
 		t.Fatalf("unexpected error on unsupported check path: %v", err)
+	}
+}
+
+func TestPrepareMountpoint(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "new", "mnt")
+	if err := prepareMountpoint(dir); err != nil {
+		t.Fatalf("prepare new mountpoint: %v", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("mountpoint was not created as directory: %v", err)
+	}
+	if err := prepareMountpoint(""); err == nil {
+		t.Fatal("expected error for empty mountpoint")
+	}
+	if err := prepareMountpoint("/"); err == nil {
+		t.Fatal("expected error for filesystem root")
+	}
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareMountpoint(file); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("expected not-a-directory error, got %v", err)
 	}
 }
