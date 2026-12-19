@@ -58,6 +58,9 @@ func (c *K8sClient) ListExplorers(ctx context.Context, namespace string) ([]pvcv
 	return items, nil
 }
 
+// ScopeLabelKey is the label linking a PVCExplorer to its owning scope.
+const ScopeLabelKey = "pvcexplorer.io/scope"
+
 func (c *K8sClient) ListScopes(ctx context.Context) ([]pvcv1.PVCExplorerScope, error) {
 	var items []pvcv1.PVCExplorerScope
 	err := c.retry(ctx, func() error {
@@ -71,6 +74,41 @@ func (c *K8sClient) ListScopes(ctx context.Context) ([]pvcv1.PVCExplorerScope, e
 	if err != nil {
 		return nil, fmt.Errorf("list scopes: %w", err)
 	}
+	return items, nil
+}
+
+func (c *K8sClient) GetScope(ctx context.Context, name string) (*pvcv1.PVCExplorerScope, error) {
+	var out pvcv1.PVCExplorerScope
+	err := c.retry(ctx, func() error {
+		out = pvcv1.PVCExplorerScope{}
+		return c.Get(ctx, types.NamespacedName{Name: name}, &out)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("get scope %s: %w", name, err)
+	}
+	return &out, nil
+}
+
+// ListScopeExplorers lists all PVCExplorers across namespaces owned by scope.
+func (c *K8sClient) ListScopeExplorers(ctx context.Context, scope string) ([]pvcv1.PVCExplorer, error) {
+	var items []pvcv1.PVCExplorer
+	err := c.retry(ctx, func() error {
+		var list pvcv1.PVCExplorerList
+		if err := c.List(ctx, &list, client.MatchingLabels{ScopeLabelKey: scope}); err != nil {
+			return err
+		}
+		items = list.Items
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list explorers for scope %s: %w", scope, err)
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Namespace != items[j].Namespace {
+			return items[i].Namespace < items[j].Namespace
+		}
+		return items[i].Name < items[j].Name
+	})
 	return items, nil
 }
 
