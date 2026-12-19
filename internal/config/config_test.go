@@ -152,3 +152,26 @@ func TestParseRetries(t *testing.T) {
 		t.Fatal("expected error for negative retries")
 	}
 }
+
+func TestUpdateCheckEnabled(t *testing.T) {
+	if !(&Config{}).UpdateCheckEnabled() {
+		t.Fatal("expected update checks enabled by default")
+	}
+	f := false
+	if (&Config{UpdateCheck: &f}).UpdateCheckEnabled() {
+		t.Fatal("expected update checks disabled by config")
+	}
+	tr := true
+	if !(&Config{UpdateCheck: &tr}).UpdateCheckEnabled() {
+		t.Fatal("expected update checks enabled by config")
+	}
+	dir := t.TempDir()
+	p := writeConfig(t, dir, "disabled.yaml", "updateCheck: false\n")
+	cfg, err := LoadFile(p)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.UpdateCheckEnabled() {
+		t.Fatal("expected updateCheck: false to disable checks")
+	}
+}

@@ -21,12 +21,13 @@ const (
 
 // Config holds persistent CLI defaults loaded from a YAML config file.
 type Config struct {
-	Namespace  string `json:"namespace,omitempty"`
-	Kubeconfig string `json:"kubeconfig,omitempty"`
-	Context    string `json:"context,omitempty"`
-	Timeout    string `json:"timeout,omitempty"`
-	Retries    int    `json:"retries,omitempty"`
-	Verbose    bool   `json:"verbose,omitempty"`
+	Namespace   string `json:"namespace,omitempty"`
+	Kubeconfig  string `json:"kubeconfig,omitempty"`
+	Context     string `json:"context,omitempty"`
+	Timeout     string `json:"timeout,omitempty"`
+	Retries     int    `json:"retries,omitempty"`
+	Verbose     bool   `json:"verbose,omitempty"`
+	UpdateCheck *bool  `json:"updateCheck,omitempty"`
 }
 
 // DefaultRetries is the default number of attempts for transient API failures.
@@ -42,6 +43,15 @@ func (c *Config) ParseRetries() (int, error) {
 		return 0, fmt.Errorf("retries must be positive, got %d", c.Retries)
 	}
 	return c.Retries, nil
+}
+
+// UpdateCheckEnabled reports whether startup update checks are enabled. It
+// defaults to true when not configured.
+func (c *Config) UpdateCheckEnabled() bool {
+	if c == nil || c.UpdateCheck == nil {
+		return true
+	}
+	return *c.UpdateCheck
 }
 
 // ParseTimeout parses the configured timeout duration.
