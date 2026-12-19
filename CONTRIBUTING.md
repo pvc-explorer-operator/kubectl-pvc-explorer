@@ -73,7 +73,10 @@ Use the **Feature request** issue template. Explain the problem you're trying to
 4. Run the linter: `make lint-fix`
 5. Open a pull request against `main`. Fill in the PR template.
 
-> **Note:** CI checks (lint, test, DCO) and branch protection rulesets are not yet configured. This section describes the intended workflow once CI is set up. See [OPENSSF_BASELINE_ISSUE_DRAFTS.md](OPENSSF_BASELINE_ISSUE_DRAFTS.md) for planned improvements.
+> **Note:** CI runs lint, test, integration, and DCO checks on pull requests. Branch
+> protection rulesets are being rolled out separately. See
+> [OPENSSF_BASELINE_ISSUE_DRAFTS.md](OPENSSF_BASELINE_ISSUE_DRAFTS.md) for planned
+> improvements.
 
 A maintainer will review within a reasonable time. If you haven't heard back in a week, feel free to ping the thread.
 
@@ -171,6 +174,11 @@ git commit -s -m "Your commit message"
 ```
 
 The `-s` flag adds a `Signed-off-by` line to your commit message. This indicates your agreement with the DCO.
+
+The `DCO` GitHub Actions workflow verifies that every commit in a pull request has a
+`Signed-off-by` trailer matching the commit author or committer. Pull requests with
+unsigned commits fail the `dco` check. To fix existing commits, run
+`git rebase --signoff <base-branch>` and force-push the branch.
 
 ---
 
