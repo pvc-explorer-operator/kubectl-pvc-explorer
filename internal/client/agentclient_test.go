@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -10,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/logging"
 )
 
 func TestGetConfig(t *testing.T) {
@@ -633,5 +636,40 @@ func TestUploadStreamServerRejectsBody(t *testing.T) {
 	err := ac.UploadStream(context.Background(), "/data", "file.txt", strings.NewReader(strings.Repeat("x", 1<<20)))
 	if err == nil || !strings.Contains(err.Error(), "bad upload") {
 		t.Fatalf("expected bad upload error, got %v", err)
+	}
+}
+
+func TestDebugLoggingIncludesRequestStatusAndTiming(t *testing.T) {
+	logging.SetEnabled(true)
+	defer logging.SetEnabled(false)
+	var buf bytes.Buffer
+	logging.SetOutput(&buf)
+	defer logging.SetOutput(nil)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"readonly":false}`))
+	}))
+	defer srv.Close()
+
+	ac := testAgentClient(t, srv.URL)
+	if _, err := ac.GetConfig(context.Background()); err != nil {
+		t.Fatalf("GetConfig: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"DEBUG",
+		"GET http://127.0.0.1:",
+		"/api/config",
+		"status=200",
+		"200 OK",
+		"duration=",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("debug log %q missing %q", out, want)
+		}
+	}
+	if strings.Contains(out, "test-token") {
+		t.Fatalf("debug log leaked auth token: %q", out)
 	}
 }

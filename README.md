@@ -89,6 +89,10 @@ kubectl pvc list -n my-namespace --timeout 30s
 # Retry transient API failures up to 5 attempts (default 3)
 kubectl pvc list -n my-namespace --retries 5
 
+# Enable debug logging (request URLs, response statuses, and timing)
+kubectl pvc list --verbose
+kubectl pvc list --debug
+
 # Load defaults from a specific config file
 kubectl pvc list --config /path/to/config.yaml
 ```
@@ -96,6 +100,11 @@ kubectl pvc list --config /path/to/config.yaml
 `--timeout` defaults to `0` (no timeout). `--retries` defaults to 3 attempts
 (exponential backoff on transient network, throttling, and server errors).
 These flags are available on every command.
+
+`--verbose` and `--debug` are equivalent and enable debug logging to stderr.
+Debug logs include the agent request URL, HTTP response status, attempt number,
+and duration; Kubernetes API retries are logged too. The same can be enabled
+persistently with `verbose: true` in the config file.
 
 ### Config file
 

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/logging"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/portforward"
@@ -116,8 +117,10 @@ func (c *AgentClient) ensureTunnel(ctx context.Context) error {
 		c.localPort = int(ports[0].Local)
 		c.stopCh = stopCh
 		c.started = true
+		logging.Debugf("agent port-forward ready: %s/%s -> 127.0.0.1:%d", c.ns, c.podName, c.localPort)
 		return nil
 	case err := <-c.errCh:
+		logging.Debugf("agent port-forward failed: %v", err)
 		return fmt.Errorf("portforward: %w", err)
 	case <-ctx.Done():
 		return ctx.Err()
@@ -135,8 +138,10 @@ func (c *AgentClient) doRequest(ctx context.Context, method, agentPath string, h
 	base := retryBaseDelay(c.retryDelay)
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d%s", c.localPort, agentPath)
 
+	logging.Debugf("agent request %s %s (attempts=%d)", method, endpoint, attempts)
 	var lastErr error
 	for attempt := 1; attempt <= attempts; attempt++ {
+		attemptStart := time.Now()
 		var attemptBody io.Reader
 		if body != nil {
 			if replayable {
@@ -159,6 +164,8 @@ func (c *AgentClient) doRequest(ctx context.Context, method, agentPath string, h
 		resp, err := client.Do(req)
 		if err != nil {
 			lastErr = fmt.Errorf("agent request: %w", err)
+			logging.Debugf("agent response %s %s attempt=%d/%d error=%v duration=%s",
+				method, endpoint, attempt, attempts, err, time.Since(attemptStart))
 			if attempt >= attempts || !canRetry || !isRetryableError(err) {
 				return nil, lastErr
 			}
@@ -167,6 +174,8 @@ func (c *AgentClient) doRequest(ctx context.Context, method, agentPath string, h
 			}
 			continue
 		}
+		logging.Debugf("agent response %s %s attempt=%d/%d status=%d %s duration=%s",
+			method, endpoint, attempt, attempts, resp.StatusCode, resp.Status, time.Since(attemptStart))
 		if isRetryableStatus(resp.StatusCode) && attempt < attempts && canRetry {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()

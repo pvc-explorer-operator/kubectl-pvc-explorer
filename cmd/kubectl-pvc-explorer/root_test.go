@@ -205,3 +205,30 @@ func TestRetriesPersistentFlag(t *testing.T) {
 		t.Fatalf("expected default retries 0 (config/default fallback), got %q", f.DefValue)
 	}
 }
+
+func TestVerboseAndDebugPersistentFlags(t *testing.T) {
+	for _, name := range []string{"verbose", "debug"} {
+		f := rootCmd.PersistentFlags().Lookup(name)
+		if f == nil {
+			t.Fatalf("expected --%s persistent flag on root command", name)
+		}
+		if f.DefValue != "false" {
+			t.Fatalf("expected --%s default false, got %q", name, f.DefValue)
+		}
+	}
+}
+
+func TestResolveVerbose(t *testing.T) {
+	if resolveVerbose(&config.Config{}, false, false) {
+		t.Fatal("expected verbose disabled by default")
+	}
+	if !resolveVerbose(&config.Config{Verbose: true}, false, false) {
+		t.Fatal("expected config verbose to enable logging")
+	}
+	if !resolveVerbose(&config.Config{}, true, false) {
+		t.Fatal("expected --verbose to enable logging")
+	}
+	if !resolveVerbose(&config.Config{}, false, true) {
+		t.Fatal("expected --debug to enable logging")
+	}
+}
