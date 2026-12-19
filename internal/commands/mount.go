@@ -92,6 +92,12 @@ currently mounted read-only. This is not supported for read-only PVCs
 				return fmt.Errorf("create mountpoint: %w", err)
 			}
 
+			state, err := acquireMountState(mountpoint, ns+"/"+name, os.Getpid(), processAlive, unmountMountpoint)
+			if err != nil {
+				return err
+			}
+			defer state.Release()
+
 			timeout, _ := cmd.Flags().GetDuration(timeoutFlag)
 			pfs := pathfs.NewPathNodeFs(pvcfs.New(ac, readonly, timeout), nil)
 
@@ -99,18 +105,22 @@ currently mounted read-only. This is not supported for read-only PVCs
 			if err != nil {
 				return fmt.Errorf("mount: %w", err)
 			}
+			defer func() {
+				_ = server.Unmount()
+			}()
 
 			fmt.Printf("\nMounted %s/%s at %s\n", ns, name, mountpoint)
 			printIdleInfo(e)
 			fmt.Println("Press Ctrl+C to unmount")
 
 			sigCh := make(chan os.Signal, 1)
-			signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+			signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+			defer signal.Stop(sigCh)
 
 			go func() {
 				<-sigCh
 				fmt.Println("\nUnmounting...")
-				server.Unmount()
+				_ = server.Unmount()
 			}()
 
 			server.Serve()

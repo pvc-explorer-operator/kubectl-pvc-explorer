@@ -465,7 +465,7 @@ kubectl pvc mount my-pvc /mnt/pvc -n my-namespace
 kubectl pvc mount my-pvc /mnt/pvc -n my-namespace --readwrite
 ls /mnt/pvc
 cat /mnt/pvc/file.txt
-# Press Ctrl+C to unmount
+# Press Ctrl+C to unmount (also cleaned up on SIGTERM/SIGHUP/panic; stale mounts left by a crash are reclaimed on the next mount)
 ```
 
 > **Experimental**: the mount command may change in future releases.
