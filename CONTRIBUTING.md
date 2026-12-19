@@ -11,6 +11,8 @@ Thank you for taking the time to contribute! Every bug report, feature idea, and
 - [How to suggest a feature](#how-to-suggest-a-feature)
 - [How to submit a pull request](#how-to-submit-a-pull-request)
 - [CI and metadata safety](#ci-and-metadata-safety)
+- [Integration tests](#integration-tests)
+- [FUSE tests in CI](#fuse-tests-in-ci)
 - [Development setup](#development-setup)
 - [Commit style](#commit-style)
 
@@ -112,6 +114,22 @@ make test-integration
 The workflow test exercises `wake`, `cp`, `ls`, and `sleep` end-to-end against
 the API server, using an in-memory agent stub for file endpoints. If envtest
 assets are not available the test is skipped with instructions.
+
+## FUSE tests in CI
+
+Standard GitHub Actions runners (including `ubuntu-latest`) do not provide a FUSE
+kernel module or `/dev/fuse`, so mounting a real FUSE filesystem is not possible
+in the normal test workflow. FUSE behavior is therefore covered in CI without a
+kernel mount:
+
+- `internal/pvcfs` tests use the in-memory `fakeAgent` and `fileAgent` interface
+  to test reads, writes, read-only enforcement, error mapping, caching, and the
+  go-fuse handlers.
+- `internal/commands` tests cover mount flag parsing, FUSE detection for macOS
+  and Linux paths, mountpoint validation, and PID lock/stale mount handling.
+- `TestKernelMountSmoke` in `internal/pvcfs/kernel_mount_test.go` performs a real
+  mount only when the host exposes FUSE. On CI runners without FUSE support it
+  is skipped with an explanatory message rather than failing.
 
 ## Development setup
 

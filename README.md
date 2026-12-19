@@ -476,6 +476,10 @@ kubectl pvc mount pvc-b /mnt/pvc-b -n my-namespace &
 ```
 
 > **Experimental**: the mount command may change in future releases.
+>
+> **Testing note:** standard CI runners do not provide FUSE kernel support. CI
+> exercises the FUSE filesystem through mocked-agent unit tests and automatically
+> skips the optional real-mount smoke test when FUSE is unavailable.
 
 ## How Auth Works
 
