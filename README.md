@@ -93,6 +93,9 @@ kubectl pvc list -n my-namespace --retries 5
 kubectl pvc list --verbose
 kubectl pvc list --debug
 
+# Disable the startup check for newer plugin releases
+kubectl pvc list --no-update-check
+
 # Load defaults from a specific config file
 kubectl pvc list --config /path/to/config.yaml
 ```
@@ -106,6 +109,11 @@ Debug logs include the agent request URL, HTTP response status, attempt number,
 and duration; Kubernetes API retries are logged too. The same can be enabled
 persistently with `verbose: true` in the config file.
 
+The plugin checks GitHub for a newer release at startup (at most once every
+24 hours via a local cache) and prints a notice to stderr when one is
+available. Disable it with `--no-update-check` or `updateCheck: false` in the
+config file.
+
 ### Config file
 
 Persistent defaults can be stored in `~/.kubectl-pvc.yaml` (or the path from
@@ -118,6 +126,7 @@ context: staging
 timeout: 30s
 retries: 3
 verbose: true
+updateCheck: true
 ```
 
 Config file path precedence: `--config` > `$PVC_EXPLORER_CONFIG` > `~/.kubectl-pvc.yaml`.

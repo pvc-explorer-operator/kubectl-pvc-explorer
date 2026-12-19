@@ -232,3 +232,26 @@ func TestResolveVerbose(t *testing.T) {
 		t.Fatal("expected --debug to enable logging")
 	}
 }
+
+func TestNoUpdateCheckPersistentFlag(t *testing.T) {
+	f := rootCmd.PersistentFlags().Lookup("no-update-check")
+	if f == nil {
+		t.Fatal("expected --no-update-check persistent flag on root command")
+	}
+	if f.DefValue != "false" {
+		t.Fatalf("expected --no-update-check default false, got %q", f.DefValue)
+	}
+}
+
+func TestResolveUpdateCheck(t *testing.T) {
+	disabled := false
+	if !resolveUpdateCheck(&config.Config{}, false) {
+		t.Fatal("expected update check enabled by default")
+	}
+	if resolveUpdateCheck(&config.Config{}, true) {
+		t.Fatal("expected --no-update-check to disable updates")
+	}
+	if resolveUpdateCheck(&config.Config{UpdateCheck: &disabled}, false) {
+		t.Fatal("expected config updateCheck=false to disable updates")
+	}
+}

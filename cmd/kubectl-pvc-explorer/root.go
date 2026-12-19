@@ -1,6 +1,7 @@
 package kubectl_pvc_explorer
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/commands"
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/config"
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/logging"
+	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/update"
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -44,6 +46,23 @@ func resolveContextName(flagContext string, cfg *config.Config) string {
 		return cfg.Context
 	}
 	return ""
+}
+
+func resolveUpdateCheck(cfg *config.Config, noUpdateCheck bool) bool {
+	if noUpdateCheck {
+		return false
+	}
+	return cfg.UpdateCheckEnabled()
+}
+
+func maybeNotifyUpdate(cmd *cobra.Command) {
+	noUpdateCheck, _ := cmd.Flags().GetBool("no-update-check")
+	if !resolveUpdateCheck(appConfig, noUpdateCheck) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(cmd.Context(), update.DefaultTimeout)
+	defer cancel()
+	_, _ = update.Notify(ctx, version, update.Options{Out: cmd.ErrOrStderr()})
 }
 
 func resolveVerbose(cfg *config.Config, verboseFlag, debugFlag bool) bool {
@@ -138,6 +157,7 @@ var rootCmd = &cobra.Command{
 		verbose, _ := cmd.Flags().GetBool("verbose")
 		debug, _ := cmd.Flags().GetBool("debug")
 		logging.SetEnabled(resolveVerbose(cfg, verbose, debug))
+		maybeNotifyUpdate(cmd)
 		return nil
 	},
 }
@@ -165,6 +185,7 @@ func init() {
 	rootCmd.PersistentFlags().Int("retries", 0, "Maximum attempts for transient API failures (default 3; 0 = config/default)")
 	rootCmd.PersistentFlags().Bool("verbose", false, "Enable debug logging")
 	rootCmd.PersistentFlags().Bool("debug", false, "Enable debug logging (alias for --verbose)")
+	rootCmd.PersistentFlags().Bool("no-update-check", false, "Disable checking for newer plugin releases")
 
 	rootCmd.AddCommand(commands.NewListCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewCreateCmd(getK8sClient))
