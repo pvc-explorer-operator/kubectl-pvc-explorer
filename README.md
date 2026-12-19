@@ -86,11 +86,16 @@ kubectl pvc list -n my-namespace --kubeconfig /path/to/kubeconfig --context stag
 # Apply a 30s deadline to Kubernetes API and agent requests
 kubectl pvc list -n my-namespace --timeout 30s
 
+# Retry transient API failures up to 5 attempts (default 3)
+kubectl pvc list -n my-namespace --retries 5
+
 # Load defaults from a specific config file
 kubectl pvc list --config /path/to/config.yaml
 ```
 
-`--timeout` defaults to `0` (no timeout). These flags are available on every command.
+`--timeout` defaults to `0` (no timeout). `--retries` defaults to 3 attempts
+(exponential backoff on transient network, throttling, and server errors).
+These flags are available on every command.
 
 ### Config file
 
@@ -102,6 +107,7 @@ namespace: demo
 kubeconfig: /path/to/kubeconfig
 context: staging
 timeout: 30s
+retries: 3
 verbose: true
 ```
 

@@ -195,3 +195,13 @@ func TestConfigContextUsedWhenFlagUnset(t *testing.T) {
 		t.Fatalf("expected flag context to win, got %q", got)
 	}
 }
+
+func TestRetriesPersistentFlag(t *testing.T) {
+	f := rootCmd.PersistentFlags().Lookup("retries")
+	if f == nil {
+		t.Fatal("expected --retries persistent flag on root command")
+	}
+	if f.DefValue != "0" {
+		t.Fatalf("expected default retries 0 (config/default fallback), got %q", f.DefValue)
+	}
+}

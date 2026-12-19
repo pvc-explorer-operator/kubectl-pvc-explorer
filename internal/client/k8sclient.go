@@ -20,8 +20,10 @@ import (
 
 type K8sClient struct {
 	client.Client
-	typed  kubernetes.Interface
-	config *rest.Config
+	typed      kubernetes.Interface
+	config     *rest.Config
+	retries    int
+	retryDelay time.Duration
 }
 
 func NewK8s(cfg *rest.Config) (*K8sClient, error) {
@@ -37,19 +39,30 @@ func NewK8s(cfg *rest.Config) (*K8sClient, error) {
 }
 
 func (c *K8sClient) ListExplorers(ctx context.Context, namespace string) ([]pvcv1.PVCExplorer, error) {
-	var list pvcv1.PVCExplorerList
-	opts := []client.ListOption{}
-	if namespace != "" {
-		opts = append(opts, client.InNamespace(namespace))
-	}
-	if err := c.List(ctx, &list, opts...); err != nil {
+	var items []pvcv1.PVCExplorer
+	err := c.retry(ctx, func() error {
+		var list pvcv1.PVCExplorerList
+		opts := []client.ListOption{}
+		if namespace != "" {
+			opts = append(opts, client.InNamespace(namespace))
+		}
+		if err := c.List(ctx, &list, opts...); err != nil {
+			return err
+		}
+		items = list.Items
+		return nil
+	})
+	if err != nil {
 		return nil, fmt.Errorf("list explorers: %w", err)
 	}
-	return list.Items, nil
+	return items, nil
 }
 
 func (c *K8sClient) CreateExplorer(ctx context.Context, e *pvcv1.PVCExplorer) error {
-	if err := c.Create(ctx, e); err != nil {
+	err := c.retry(ctx, func() error {
+		return c.Create(ctx, e)
+	})
+	if err != nil {
 		return fmt.Errorf("create explorer %s/%s: %w", e.Namespace, e.Name, err)
 	}
 	return nil
@@ -61,46 +74,57 @@ func (c *K8sClient) DeleteExplorer(ctx context.Context, ns, name string) error {
 	e := &pvcv1.PVCExplorer{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name},
 	}
-	if err := c.Delete(ctx, e); err != nil {
+	err := c.retry(ctx, func() error {
+		return c.Delete(ctx, e)
+	})
+	if err != nil {
 		return fmt.Errorf("delete explorer %s/%s: %w", ns, name, err)
 	}
 	return nil
 }
 
 func (c *K8sClient) GetExplorer(ctx context.Context, ns, name string) (*pvcv1.PVCExplorer, error) {
-	e := &pvcv1.PVCExplorer{}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, e); err != nil {
+	var out pvcv1.PVCExplorer
+	err := c.retry(ctx, func() error {
+		out = pvcv1.PVCExplorer{}
+		return c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &out)
+	})
+	if err != nil {
 		return nil, fmt.Errorf("get explorer %s/%s: %w", ns, name, err)
 	}
-	return e, nil
+	return &out, nil
 }
 
 func (c *K8sClient) WakeExplorer(ctx context.Context, ns, name string) error {
-	e := &pvcv1.PVCExplorer{}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, e); err != nil {
-		return fmt.Errorf("get explorer %s/%s: %w", ns, name, err)
-	}
+	return c.retry(ctx, func() error {
+		e := &pvcv1.PVCExplorer{}
+		if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, e); err != nil {
+			return fmt.Errorf("get explorer %s/%s: %w", ns, name, err)
+		}
 
-	patch := client.MergeFrom(e.DeepCopy())
-	e.Spec.Mode = pvcv1.ExplorerModeDeployment
-	if e.Annotations == nil {
-		e.Annotations = map[string]string{}
-	}
-	return c.Patch(ctx, e, patch)
+		patch := client.MergeFrom(e.DeepCopy())
+		e.Spec.Mode = pvcv1.ExplorerModeDeployment
+		if e.Annotations == nil {
+			e.Annotations = map[string]string{}
+		}
+		return c.Patch(ctx, e, patch)
+	})
 }
 
 func (c *K8sClient) SleepExplorer(ctx context.Context, ns, name string) error {
-	e := &pvcv1.PVCExplorer{}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, e); err != nil {
-		return fmt.Errorf("get explorer %s/%s: %w", ns, name, err)
-	}
+	return c.retry(ctx, func() error {
+		e := &pvcv1.PVCExplorer{}
+		if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, e); err != nil {
+			return fmt.Errorf("get explorer %s/%s: %w", ns, name, err)
+		}
 
-	patch := client.MergeFrom(e.DeepCopy())
-	e.Spec.Mode = pvcv1.ExplorerModeScaledToZero
-	if e.Annotations != nil {
-		delete(e.Annotations, "pvcexplorer.io/idle-deadline")
-	}
-	return c.Patch(ctx, e, patch)
+		patch := client.MergeFrom(e.DeepCopy())
+		e.Spec.Mode = pvcv1.ExplorerModeScaledToZero
+		if e.Annotations != nil {
+			delete(e.Annotations, "pvcexplorer.io/idle-deadline")
+		}
+		return c.Patch(ctx, e, patch)
+	})
 }
 
 func (c *K8sClient) WaitRunning(ctx context.Context, ns, name string, timeout time.Duration) error {
@@ -130,8 +154,12 @@ func (c *K8sClient) WaitRunning(ctx context.Context, ns, name string, timeout ti
 }
 
 func (c *K8sClient) GetAgentToken(ctx context.Context, ns, name string) (string, error) {
-	secret := &corev1.Secret{}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name + "-agent-token"}, secret); err != nil {
+	var secret corev1.Secret
+	err := c.retry(ctx, func() error {
+		secret = corev1.Secret{}
+		return c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name + "-agent-token"}, &secret)
+	})
+	if err != nil {
 		return "", fmt.Errorf("get agent token secret: %w", err)
 	}
 	token, ok := secret.Data["token"]
@@ -142,18 +170,27 @@ func (c *K8sClient) GetAgentToken(ctx context.Context, ns, name string) (string,
 }
 
 func (c *K8sClient) GetAgentPodName(ctx context.Context, ns, name string) (string, error) {
-	pods, err := c.typed.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{
-		LabelSelector: "app=" + name,
+	var podName string
+	err := c.retry(ctx, func() error {
+		podName = ""
+		pods, err := c.typed.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{
+			LabelSelector: "app=" + name,
+		})
+		if err != nil {
+			return fmt.Errorf("list agent pods: %w", err)
+		}
+		for _, pod := range pods.Items {
+			if pod.Status.Phase == corev1.PodRunning {
+				podName = pod.Name
+				return nil
+			}
+		}
+		return fmt.Errorf("no running agent pod found for %s/%s", ns, name)
 	})
 	if err != nil {
-		return "", fmt.Errorf("list agent pods: %w", err)
+		return "", err
 	}
-	for _, pod := range pods.Items {
-		if pod.Status.Phase == corev1.PodRunning {
-			return pod.Name, nil
-		}
-	}
-	return "", fmt.Errorf("no running agent pod found for %s/%s", ns, name)
+	return podName, nil
 }
 
 // RestartAgent deletes the running agent pod so the controller recreates it.
@@ -163,7 +200,9 @@ func (c *K8sClient) RestartAgent(ctx context.Context, ns, name string) (string, 
 	if err != nil {
 		return "", err
 	}
-	if err := c.typed.CoreV1().Pods(ns).Delete(ctx, podName, metav1.DeleteOptions{}); err != nil {
+	if err := c.retry(ctx, func() error {
+		return c.typed.CoreV1().Pods(ns).Delete(ctx, podName, metav1.DeleteOptions{})
+	}); err != nil {
 		return "", fmt.Errorf("delete agent pod %s: %w", podName, err)
 	}
 	return podName, nil
@@ -172,20 +211,38 @@ func (c *K8sClient) RestartAgent(ctx context.Context, ns, name string) (string, 
 // ListExplorerEvents returns events for the PVCExplorer and its agent pods,
 // ordered oldest first.
 func (c *K8sClient) ListExplorerEvents(ctx context.Context, ns, name string) ([]corev1.Event, error) {
-	pods, err := c.typed.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{
-		LabelSelector: "app=" + name,
+	var pods *corev1.PodList
+	err := c.retry(ctx, func() error {
+		pods = nil
+		var err error
+		pods, err = c.typed.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{
+			LabelSelector: "app=" + name,
+		})
+		if err != nil {
+			return fmt.Errorf("list agent pods: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list agent pods: %w", err)
+		return nil, err
 	}
 	podNames := make(map[string]struct{}, len(pods.Items))
 	for _, pod := range pods.Items {
 		podNames[pod.Name] = struct{}{}
 	}
 
-	events, err := c.typed.CoreV1().Events(ns).List(ctx, metav1.ListOptions{})
+	var events *corev1.EventList
+	err = c.retry(ctx, func() error {
+		events = nil
+		var err error
+		events, err = c.typed.CoreV1().Events(ns).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return fmt.Errorf("list events: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("list events: %w", err)
+		return nil, err
 	}
 
 	filtered := make([]corev1.Event, 0)

@@ -25,7 +25,23 @@ type Config struct {
 	Kubeconfig string `json:"kubeconfig,omitempty"`
 	Context    string `json:"context,omitempty"`
 	Timeout    string `json:"timeout,omitempty"`
+	Retries    int    `json:"retries,omitempty"`
 	Verbose    bool   `json:"verbose,omitempty"`
+}
+
+// DefaultRetries is the default number of attempts for transient API failures.
+const DefaultRetries = 3
+
+// ParseRetries returns the configured retry attempt count, defaulting to
+// DefaultRetries when unset.
+func (c *Config) ParseRetries() (int, error) {
+	if c == nil || c.Retries == 0 {
+		return DefaultRetries, nil
+	}
+	if c.Retries < 0 {
+		return 0, fmt.Errorf("retries must be positive, got %d", c.Retries)
+	}
+	return c.Retries, nil
 }
 
 // ParseTimeout parses the configured timeout duration.
