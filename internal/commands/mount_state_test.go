@@ -147,3 +147,43 @@ func TestReleaseDoesNotRemoveOthersState(t *testing.T) {
 	}
 	other.Release()
 }
+
+func TestMultipleSimultaneousMountStates(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	root := t.TempDir()
+	mountA := filepath.Join(root, "mount-a")
+	mountB := filepath.Join(root, "mount-b")
+	alive := func(int) bool { return true }
+	noUnmount := func(string) error { return nil }
+
+	stateA, err := acquireMountState(mountA, "ns/data", 101, alive, noUnmount)
+	if err != nil {
+		t.Fatalf("acquire mount A: %v", err)
+	}
+	stateB, err := acquireMountState(mountB, "ns/logs", 102, alive, noUnmount)
+	if err != nil {
+		stateA.Release()
+		t.Fatalf("acquire mount B: %v", err)
+	}
+	if stateA.path == stateB.path {
+		t.Fatalf("different mountpoints shared state file %q", stateA.path)
+	}
+
+	// Each mount point stays independently locked.
+	if _, err := acquireMountState(mountA, "ns/other", 103, alive, noUnmount); err == nil {
+		t.Fatal("expected mount A to remain locked")
+	}
+	if _, err := acquireMountState(mountB, "ns/other", 103, alive, noUnmount); err == nil {
+		t.Fatal("expected mount B to remain locked")
+	}
+
+	// Releasing one mount does not affect the other.
+	stateA.Release()
+	if _, err := os.Stat(stateA.path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("mount A state not released: %v", err)
+	}
+	if _, err := os.Stat(stateB.path); err != nil {
+		t.Fatalf("mount B state affected by release of A: %v", err)
+	}
+	stateB.Release()
+}

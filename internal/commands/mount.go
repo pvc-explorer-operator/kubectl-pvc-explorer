@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,6 +36,9 @@ Examples:
   ls /mnt/pvc
   cat /mnt/pvc/file.txt
   umount /mnt/pvc
+
+Multiple mounts can run concurrently, each at its own isolated mount point.
+Mounting over a mount point already owned by a live mount process is rejected.
 
 Use --readwrite to force a read-write mount even when the explorer is
 currently mounted read-only. This is not supported for read-only PVCs
@@ -88,8 +93,8 @@ currently mounted read-only. This is not supported for read-only PVCs
 				}
 			}
 
-			if err := os.MkdirAll(mountpoint, 0755); err != nil {
-				return fmt.Errorf("create mountpoint: %w", err)
+			if err := prepareMountpoint(mountpoint); err != nil {
+				return err
 			}
 
 			state, err := acquireMountState(mountpoint, ns+"/"+name, os.Getpid(), processAlive, unmountMountpoint)
@@ -129,6 +134,26 @@ currently mounted read-only. This is not supported for read-only PVCs
 	}
 	cmd.Flags().Bool("readwrite", false, "Force read-write mount even if the explorer is read-only")
 	return cmd
+}
+
+func prepareMountpoint(mountpoint string) error {
+	if strings.TrimSpace(mountpoint) == "" {
+		return fmt.Errorf("mountpoint is required")
+	}
+	if abs, err := filepath.Abs(mountpoint); err == nil && abs == string(filepath.Separator) {
+		return fmt.Errorf("refusing to mount over filesystem root %q", abs)
+	}
+	if err := os.MkdirAll(mountpoint, 0755); err != nil {
+		return fmt.Errorf("create mountpoint: %w", err)
+	}
+	info, err := os.Stat(mountpoint)
+	if err != nil {
+		return fmt.Errorf("stat mountpoint: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("mountpoint %s is not a directory", mountpoint)
+	}
+	return nil
 }
 
 func mountReadOnly(e *pvcv1.PVCExplorer, forceRW bool) (bool, error) {
