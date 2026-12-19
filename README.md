@@ -331,6 +331,16 @@ kubectl pvc cp -r ./logs my-pvc:/data/
 kubectl pvc cp -r my-pvc:/data/logs ./logs
 ```
 
+Copy directly between explorers without writing a local file:
+
+```bash
+# Destination ending in / (or an existing remote directory) keeps the source name
+kubectl pvc cp production-data:/data/file.txt backup-data:/backup/
+
+# Otherwise the destination is treated as the target file path
+kubectl pvc cp production-data:/data/file.txt backup-data:/backup/renamed.txt
+```
+
 ### Execute commands in the agent pod
 
 ```bash
