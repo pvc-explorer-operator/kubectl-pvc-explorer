@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"path"
@@ -9,6 +10,10 @@ import (
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/client"
 	"github.com/spf13/cobra"
 )
+
+type fileLister interface {
+	ListFiles(ctx context.Context, p string) (*client.ListResponse, error)
+}
 
 func NewLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 	cmd := &cobra.Command{
@@ -45,16 +50,56 @@ func NewLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 			}
 			defer ac.Close()
 
-			resp, err := ac.ListFiles(ctx, p)
+			recursive, _ := cmd.Flags().GetBool("recursive")
+			var resp *client.ListResponse
+			if recursive {
+				resp, err = listFilesRecursive(ctx, ac, p)
+			} else {
+				resp, err = ac.ListFiles(ctx, p)
+			}
 			if err != nil {
 				return err
 			}
 
-			return renderFileList(cmd.OutOrStdout(), p, resp, format)
+			return renderFileList(cmd.OutOrStdout(), cleanRemotePath(p), resp, format)
 		},
 	}
 	addOutputFlag(cmd, "Output format: wide, json, yaml")
+	cmd.Flags().BoolP("recursive", "R", false, "List directories recursively")
 	return cmd
+}
+
+// listFilesRecursive walks root depth-first and returns a flattened listing.
+// Entry names are relative to root and use path prefixes for nested entries.
+func listFilesRecursive(ctx context.Context, ac fileLister, root string) (*client.ListResponse, error) {
+	root = cleanRemotePath(root)
+	out := &client.ListResponse{Path: root, Entries: []client.FileEntry{}}
+	var walk func(dir, rel string) error
+	walk = func(dir, rel string) error {
+		resp, err := ac.ListFiles(ctx, dir)
+		if err != nil {
+			return fmt.Errorf("list %s: %w", dir, err)
+		}
+		for _, e := range resp.Entries {
+			relName := e.Name
+			if rel != "" {
+				relName = path.Join(rel, e.Name)
+			}
+			child := e
+			child.Name = relName
+			out.Entries = append(out.Entries, child)
+			if e.IsDir {
+				if err := walk(path.Join(dir, e.Name), relName); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if err := walk(root, ""); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func renderFileList(w io.Writer, p string, resp *client.ListResponse, format string) error {

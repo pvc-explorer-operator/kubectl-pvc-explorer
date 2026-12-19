@@ -2,7 +2,9 @@ package commands
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -86,5 +88,84 @@ func TestLsOutputInvalid(t *testing.T) {
 
 	if err := cmd.Execute(); err == nil {
 		t.Fatal("expected error for unsupported output format")
+	}
+}
+
+type fakeLister struct {
+	files map[string][]pvclient.FileEntry
+	dirs  map[string]bool
+	calls []string
+}
+
+func (f *fakeLister) ListFiles(_ context.Context, p string) (*pvclient.ListResponse, error) {
+	f.calls = append(f.calls, p)
+	if entries, ok := f.files[p]; ok {
+		return &pvclient.ListResponse{Path: p, Entries: entries}, nil
+	}
+	return nil, errors.New("not found")
+}
+
+func TestLsRecursiveFlagExists(t *testing.T) {
+	cmd := NewLsCmd(func() (*pvclient.K8sClient, error) {
+		t.Fatal("getK8s should not be called for flag check")
+		return nil, nil
+	})
+	f := cmd.Flags().Lookup("recursive")
+	if f == nil {
+		t.Fatal("expected --recursive flag")
+	}
+	if f.Shorthand != "R" {
+		t.Fatalf("expected -R shorthand, got %q", f.Shorthand)
+	}
+}
+
+func TestListFilesRecursive(t *testing.T) {
+	lister := &fakeLister{files: map[string][]pvclient.FileEntry{
+		"/data": {
+			{Name: "README.md", Size: 42},
+			{Name: "sub", IsDir: true},
+		},
+		"/data/sub": {
+			{Name: "nested", Size: 7},
+			{Name: "deep", IsDir: true},
+		},
+		"/data/sub/deep": {
+			{Name: "file.txt", Size: 3},
+		},
+	}}
+	resp, err := listFilesRecursive(context.Background(), lister, "/data")
+	if err != nil {
+		t.Fatalf("listFilesRecursive: %v", err)
+	}
+	var names []string
+	for _, e := range resp.Entries {
+		names = append(names, e.Name)
+	}
+	want := []string{"README.md", "sub", "sub/nested", "sub/deep", "sub/deep/file.txt"}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Fatalf("names = %v, want %v", names, want)
+	}
+	if len(lister.calls) != 3 || lister.calls[0] != "/data" || lister.calls[1] != "/data/sub" || lister.calls[2] != "/data/sub/deep" {
+		t.Fatalf("unexpected list calls: %v", lister.calls)
+	}
+
+	var out bytes.Buffer
+	if err := renderFileList(&out, "/data", resp, outputDefault); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	got := out.String()
+	for _, wantSub := range []string{"sub/nested", "sub/deep/file.txt"} {
+		if !strings.Contains(got, wantSub) {
+			t.Fatalf("recursive output missing %q:\n%s", wantSub, got)
+		}
+	}
+}
+
+func TestListFilesRecursiveError(t *testing.T) {
+	lister := &fakeLister{files: map[string][]pvclient.FileEntry{
+		"/data": {{Name: "sub", IsDir: true}},
+	}}
+	if _, err := listFilesRecursive(context.Background(), lister, "/data"); err == nil || !strings.Contains(err.Error(), "list /data/sub") {
+		t.Fatalf("expected subdir listing error, got %v", err)
 	}
 }
