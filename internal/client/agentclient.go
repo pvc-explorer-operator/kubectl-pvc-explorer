@@ -410,6 +410,28 @@ func (c *AgentClient) WriteFile(ctx context.Context, p string, data []byte) erro
 	return nil
 }
 
+// SetForceRW asks the running agent to force read-write mode (or clear the
+// override) for its file API.
+func (c *AgentClient) SetForceRW(ctx context.Context, force bool) error {
+	payload, err := json.Marshal(struct {
+		ForceRW bool `json:"forceRW"`
+	}{ForceRW: force})
+	if err != nil {
+		return fmt.Errorf("encode mode request: %w", err)
+	}
+	resp, err := c.doRequest(ctx, http.MethodPost, "/api/mode",
+		map[string]string{"Content-Type": "application/json"}, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("set agent read-write mode: %s", formatAgentError(resp.Status, b))
+	}
+	return nil
+}
+
 // SpaceInfo reports disk space usage for the mounted PVC in bytes.
 type SpaceInfo struct {
 	Used  uint64 `json:"used"`
