@@ -341,6 +341,10 @@ kubectl pvc cp production-data:/data/file.txt backup-data:/backup/
 kubectl pvc cp production-data:/data/file.txt backup-data:/backup/renamed.txt
 ```
 
+Transfers larger than 1 MiB show a progress bar with bytes transferred, speed,
+and ETA on stderr when stdout is a terminal. The bar is not shown when stdout is
+redirected or piped.
+
 ### Execute commands in the agent pod
 
 ```bash

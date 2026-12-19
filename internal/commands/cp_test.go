@@ -129,7 +129,10 @@ func (f *fakeRemote) ListFiles(_ context.Context, p string) (*client.ListRespons
 	for name := range f.files {
 		if path.Dir(name) == clean && !seen[path.Base(name)] {
 			seen[path.Base(name)] = true
-			resp.Entries = append(resp.Entries, client.FileEntry{Name: path.Base(name)})
+			resp.Entries = append(resp.Entries, client.FileEntry{
+				Name: path.Base(name),
+				Size: int64(len(f.files[name])),
+			})
 		}
 	}
 	for dir := range f.dirs {
@@ -503,6 +506,144 @@ func TestNewCpCmdRecursiveFlag(t *testing.T) {
 	}
 	if f.Shorthand != "r" {
 		t.Fatalf("expected -r shorthand, got %q", f.Shorthand)
+	}
+}
+
+func writeSizedFile(t *testing.T, p string, size int) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, bytes.Repeat([]byte("x"), size), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCpUploadShowsProgressForLargeFile(t *testing.T) {
+	localFile := filepath.Join(t.TempDir(), "big.bin")
+	writeSizedFile(t, localFile, progressThreshold+1)
+
+	remote := newFakeRemote()
+	var out, progress bytes.Buffer
+	err := runCp(context.Background(), "ns", []string{localFile, "demo:/data/"},
+		cpOptions{out: &out, progress: true, progressOut: &progress}, fakeCpFactory(remote))
+	if err != nil {
+		t.Fatalf("runCp: %v", err)
+	}
+	got := progress.String()
+	for _, want := range []string{"Uploading", "ETA ", "/s"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("progress output %q missing %q", got, want)
+		}
+	}
+	if strings.Contains(out.String(), "Uploading") {
+		t.Fatalf("progress leaked into stdout output: %q", out.String())
+	}
+}
+
+func TestCpUploadNoProgressForSmallFileOrDisabled(t *testing.T) {
+	localFile := filepath.Join(t.TempDir(), "small.bin")
+	writeSizedFile(t, localFile, progressThreshold)
+
+	cases := []struct {
+		name     string
+		progress bool
+	}{
+		{"threshold", true},
+		{"disabled", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			remote := newFakeRemote()
+			var progress bytes.Buffer
+			err := runCp(context.Background(), "ns", []string{localFile, "demo:/data/"},
+				cpOptions{out: &bytes.Buffer{}, progress: tc.progress, progressOut: &progress}, fakeCpFactory(remote))
+			if err != nil {
+				t.Fatalf("runCp: %v", err)
+			}
+			if progress.Len() != 0 {
+				t.Fatalf("expected no progress output, got %q", progress.String())
+			}
+		})
+	}
+}
+
+func TestCpDownloadShowsProgressForLargeFile(t *testing.T) {
+	remote := newFakeRemote()
+	remote.ensureDir("/data")
+	remote.files["/data/big.bin"] = bytes.Repeat([]byte("y"), progressThreshold+1)
+	dst := t.TempDir()
+
+	var out, progress bytes.Buffer
+	err := runCp(context.Background(), "ns", []string{"demo:/data/big.bin", dst},
+		cpOptions{out: &out, progress: true, progressOut: &progress}, fakeCpFactory(remote))
+	if err != nil {
+		t.Fatalf("runCp: %v", err)
+	}
+	got := progress.String()
+	for _, want := range []string{"Downloading", "ETA ", "/s"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("progress output %q missing %q", got, want)
+		}
+	}
+	info, err := os.Stat(filepath.Join(dst, "big.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != int64(progressThreshold+1) {
+		t.Fatalf("downloaded size = %d", info.Size())
+	}
+}
+
+func TestCpDownloadNoProgressForSmallFile(t *testing.T) {
+	remote := newFakeRemote()
+	remote.ensureDir("/data")
+	remote.files["/data/small.bin"] = []byte("small")
+	dst := t.TempDir()
+
+	var progress bytes.Buffer
+	err := runCp(context.Background(), "ns", []string{"demo:/data/small.bin", dst},
+		cpOptions{out: &bytes.Buffer{}, progress: true, progressOut: &progress}, fakeCpFactory(remote))
+	if err != nil {
+		t.Fatalf("runCp: %v", err)
+	}
+	if progress.Len() != 0 {
+		t.Fatalf("expected no progress output, got %q", progress.String())
+	}
+}
+
+func TestCpRemoteToRemoteShowsProgress(t *testing.T) {
+	src := newFakeRemote()
+	src.ensureDir("/data")
+	src.files["/data/big.bin"] = bytes.Repeat([]byte("z"), progressThreshold+1)
+	dst := newFakeRemote()
+	var progress bytes.Buffer
+	err := runCp(context.Background(), "ns", []string{"source:/data/big.bin", "dest:/backup/"},
+		cpOptions{out: &bytes.Buffer{}, progress: true, progressOut: &progress},
+		fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst}))
+	if err != nil {
+		t.Fatalf("runCp: %v", err)
+	}
+	got := progress.String()
+	for _, want := range []string{"Copying", "ETA ", "/s"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("progress output %q missing %q", got, want)
+		}
+	}
+}
+
+func TestCpUploadLargeProgressDisabled(t *testing.T) {
+	localFile := filepath.Join(t.TempDir(), "big.bin")
+	writeSizedFile(t, localFile, progressThreshold+1)
+	remote := newFakeRemote()
+	var progress bytes.Buffer
+	err := runCp(context.Background(), "ns", []string{localFile, "demo:/data/"},
+		cpOptions{out: &bytes.Buffer{}, progress: false, progressOut: &progress}, fakeCpFactory(remote))
+	if err != nil {
+		t.Fatalf("runCp: %v", err)
+	}
+	if progress.Len() != 0 {
+		t.Fatalf("expected no progress when disabled, got %q", progress.String())
 	}
 }
 
