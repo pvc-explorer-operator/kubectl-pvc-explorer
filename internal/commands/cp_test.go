@@ -476,13 +476,184 @@ func TestCpRemoteToRemoteUploadError(t *testing.T) {
 	}
 }
 
-func TestCpRemoteToRemoteMultipleSourcesRejected(t *testing.T) {
+func TestCpRemoteToRemoteMultipleSources(t *testing.T) {
 	src := newFakeRemote()
+	src.files["/a"] = []byte("a")
+	src.files["/b"] = []byte("b")
 	dst := newFakeRemote()
 	err := runCp(context.Background(), "ns", []string{"source:/a", "source:/b", "dest:/backup/"},
 		cpOptions{out: &bytes.Buffer{}}, fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst}))
-	if err == nil || !strings.Contains(err.Error(), "single source") {
-		t.Fatalf("expected single source error, got %v", err)
+	if err != nil {
+		t.Fatalf("runCp: %v", err)
+	}
+	if string(dst.files["/backup/a"]) != "a" || string(dst.files["/backup/b"]) != "b" {
+		t.Fatalf("dest files = %v", dst.files)
+	}
+}
+
+func TestCpRemoteToRemoteMultipleSourcesNeedsDirectory(t *testing.T) {
+	src := newFakeRemote()
+	src.files["/a"] = []byte("a")
+	src.files["/b"] = []byte("b")
+	dst := newFakeRemote()
+	err := runCp(context.Background(), "ns", []string{"source:/a", "source:/b", "dest:/backup/out.txt"},
+		cpOptions{out: &bytes.Buffer{}}, fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst}))
+	if err == nil || !strings.Contains(err.Error(), "existing directory") {
+		t.Fatalf("expected destination directory error, got %v", err)
+	}
+	if len(dst.files) != 0 {
+		t.Fatalf("destination modified: %v", dst.files)
+	}
+}
+
+func TestCpRemoteGlobDownloadsMultiple(t *testing.T) {
+	remote := newFakeRemote()
+	remote.ensureDir("/logs")
+	remote.files["/logs/a.log"] = []byte("a")
+	remote.files["/logs/b.log"] = []byte("b")
+	remote.files["/logs/c.txt"] = []byte("c")
+
+	dst := t.TempDir()
+	var out bytes.Buffer
+	if err := runCp(context.Background(), "ns", []string{"demo:/logs/*.log", dst},
+		cpOptions{out: &out}, fakeCpFactory(remote)); err != nil {
+		t.Fatalf("runCp: %v", err)
+	}
+	if got := mustRead(t, filepath.Join(dst, "a.log")); got != "a" {
+		t.Fatalf("a.log = %q", got)
+	}
+	if got := mustRead(t, filepath.Join(dst, "b.log")); got != "b" {
+		t.Fatalf("b.log = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "c.txt")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected c.txt: %v", err)
+	}
+	if !strings.Contains(out.String(), "/logs/a.log") || !strings.Contains(out.String(), "/logs/b.log") {
+		t.Fatalf("output missing matches: %q", out.String())
+	}
+}
+
+func TestCpRemoteGlobNestedAndPatterns(t *testing.T) {
+	remote := newFakeRemote()
+	remote.ensureDir("/data/team1")
+	remote.ensureDir("/data/team2")
+	remote.files["/data/team1/one.log"] = []byte("one")
+	remote.files["/data/team2/two.log"] = []byte("two")
+	remote.files["/data/team1/other.txt"] = []byte("other")
+	remote.ensureDir("/logs")
+	remote.files["/logs/a1.log"] = []byte("1")
+	remote.files["/logs/a2.log"] = []byte("2")
+	remote.files["/logs/a10.log"] = []byte("10")
+	remote.files["/logs/b1.log"] = []byte("b")
+
+	t.Run("nested", func(t *testing.T) {
+		dst := t.TempDir()
+		if err := runCp(context.Background(), "ns", []string{"demo:/data/*/*.log", dst},
+			cpOptions{out: &bytes.Buffer{}}, fakeCpFactory(remote)); err != nil {
+			t.Fatalf("runCp: %v", err)
+		}
+		if got := mustRead(t, filepath.Join(dst, "one.log")); got != "one" {
+			t.Fatalf("one.log = %q", got)
+		}
+		if got := mustRead(t, filepath.Join(dst, "two.log")); got != "two" {
+			t.Fatalf("two.log = %q", got)
+		}
+		if _, err := os.Stat(filepath.Join(dst, "other.txt")); !os.IsNotExist(err) {
+			t.Fatalf("unexpected other.txt: %v", err)
+		}
+	})
+
+	t.Run("question mark", func(t *testing.T) {
+		dst := t.TempDir()
+		if err := runCp(context.Background(), "ns", []string{"demo:/logs/a?.log", dst},
+			cpOptions{out: &bytes.Buffer{}}, fakeCpFactory(remote)); err != nil {
+			t.Fatalf("runCp: %v", err)
+		}
+		if got := mustRead(t, filepath.Join(dst, "a1.log")); got != "1" {
+			t.Fatalf("a1.log = %q", got)
+		}
+		if got := mustRead(t, filepath.Join(dst, "a2.log")); got != "2" {
+			t.Fatalf("a2.log = %q", got)
+		}
+		if _, err := os.Stat(filepath.Join(dst, "a10.log")); !os.IsNotExist(err) {
+			t.Fatalf("unexpected a10.log: %v", err)
+		}
+	})
+
+	t.Run("bracket", func(t *testing.T) {
+		dst := t.TempDir()
+		if err := runCp(context.Background(), "ns", []string{"demo:/logs/a[12].log", dst},
+			cpOptions{out: &bytes.Buffer{}}, fakeCpFactory(remote)); err != nil {
+			t.Fatalf("runCp: %v", err)
+		}
+		if got := mustRead(t, filepath.Join(dst, "a1.log")); got != "1" {
+			t.Fatalf("a1.log = %q", got)
+		}
+		if got := mustRead(t, filepath.Join(dst, "a2.log")); got != "2" {
+			t.Fatalf("a2.log = %q", got)
+		}
+	})
+}
+
+func TestCpRemoteGlobNoMatches(t *testing.T) {
+	remote := newFakeRemote()
+	remote.ensureDir("/logs")
+	remote.files["/logs/a.txt"] = []byte("a")
+	err := runCp(context.Background(), "ns", []string{"demo:/logs/*.log", t.TempDir()},
+		cpOptions{out: &bytes.Buffer{}}, fakeCpFactory(remote))
+	if err == nil || !strings.Contains(err.Error(), "no remote files match pattern") {
+		t.Fatalf("expected no matches error, got %v", err)
+	}
+}
+
+func TestCpRemoteGlobInvalidPattern(t *testing.T) {
+	remote := newFakeRemote()
+	remote.ensureDir("/logs")
+	err := runCp(context.Background(), "ns", []string{"demo:/logs/[a.log", t.TempDir()},
+		cpOptions{out: &bytes.Buffer{}}, fakeCpFactory(remote))
+	if err == nil || !strings.Contains(err.Error(), "invalid remote glob pattern") {
+		t.Fatalf("expected invalid pattern error, got %v", err)
+	}
+}
+
+func TestCpRemoteGlobRemoteToRemote(t *testing.T) {
+	src := newFakeRemote()
+	src.ensureDir("/logs")
+	src.files["/logs/a.log"] = []byte("a")
+	src.files["/logs/b.log"] = []byte("b")
+	dst := newFakeRemote()
+
+	if err := runCp(context.Background(), "ns", []string{"source:/logs/*.log", "dest:/backup/"},
+		cpOptions{out: &bytes.Buffer{}}, fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst})); err != nil {
+		t.Fatalf("runCp: %v", err)
+	}
+	if string(dst.files["/backup/a.log"]) != "a" || string(dst.files["/backup/b.log"]) != "b" {
+		t.Fatalf("dest files = %v", dst.files)
+	}
+}
+
+func TestCpRemoteGlobRemoteToRemoteNeedsDirectory(t *testing.T) {
+	src := newFakeRemote()
+	src.ensureDir("/logs")
+	src.files["/logs/a.log"] = []byte("a")
+	src.files["/logs/b.log"] = []byte("b")
+	dst := newFakeRemote()
+
+	err := runCp(context.Background(), "ns", []string{"source:/logs/*.log", "dest:/backup/out.log"},
+		cpOptions{out: &bytes.Buffer{}}, fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst}))
+	if err == nil || !strings.Contains(err.Error(), "existing directory") {
+		t.Fatalf("expected destination directory error, got %v", err)
+	}
+	if len(dst.files) != 0 {
+		t.Fatalf("destination modified: %v", dst.files)
+	}
+}
+
+func TestCpRemoteGlobSourceUnreachable(t *testing.T) {
+	err := runCp(context.Background(), "ns", []string{"missing:/logs/*.log", t.TempDir()},
+		cpOptions{out: &bytes.Buffer{}}, fakeNamedCpFactory(map[string]*fakeRemote{}))
+	if err == nil || !strings.Contains(err.Error(), "source missing") {
+		t.Fatalf("expected source error, got %v", err)
 	}
 }
 

@@ -54,6 +54,7 @@ func NewCpCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 		Short: "Copy files between local and PVCExplorer",
 		Long: `Copy files. Remote paths use the format <name>:<path>.
 Multiple sources are supported (shell globs expand automatically).
+Remote source paths support shell-style glob patterns (*, ?, [...]).
 All sources must share the same type (all local or all remote).
 If destination is just an explorer name (no colon), uploads to root.
 Use -r/--recursive to copy directories and their contents.
@@ -61,6 +62,7 @@ Use -r/--recursive to copy directories and their contents.
 Examples:
   kubectl pvc cp production-data:/data/file.txt ./local-file.txt
   kubectl pvc cp ./local-file.txt production-data:/data/
+  kubectl pvc cp production-data:/logs/*.log ./logs/
   kubectl pvc cp -r ./logs production-data:/data/
   kubectl pvc cp -r production-data:/data/logs ./logs
   kubectl pvc cp production-data:/data/file.txt backup-data:/backup/
@@ -109,6 +111,12 @@ func runCp(ctx context.Context, ns string, args []string, opts cpOptions, factor
 	}
 	sources, dst := args[:len(args)-1], args[len(args)-1]
 
+	expandedSources, err := expandRemoteSources(ctx, ns, sources, factory)
+	if err != nil {
+		return err
+	}
+	sources = expandedSources
+
 	remoteSources := 0
 	for _, s := range sources {
 		if isRemote(s) {
@@ -124,14 +132,44 @@ func runCp(ctx context.Context, ns string, args []string, opts cpOptions, factor
 	}
 	if remoteSources == len(sources) {
 		if isRemote(dst) {
-			if len(sources) != 1 {
-				return fmt.Errorf("remote-to-remote copy supports a single source")
+			if len(sources) > 1 {
+				return multiRemoteCopy(ctx, ns, sources, dst, opts, factory)
 			}
 			return copyRemoteToRemote(ctx, ns, sources[0], dst, opts, factory)
 		}
 		return multiDownload(ctx, ns, sources, dst, opts, factory)
 	}
 	return multiUpload(ctx, ns, sources, dst, opts, factory)
+}
+
+func multiRemoteCopy(ctx context.Context, ns string, sources []string, dst string, opts cpOptions, factory cpAgentFactory) error {
+	dstName, dstPath := parseRemote(dst)
+	if dstName == "" {
+		return fmt.Errorf("remote paths must be formatted as <name>:<path>")
+	}
+	cleanDst := cleanRemotePath(dstPath)
+	isDir := strings.HasSuffix(dstPath, "/") || cleanDst == "/"
+	if !isDir {
+		ac, err := factory(ctx, ns, dstName)
+		if err != nil {
+			return fmt.Errorf("destination %s: %w", dstName, err)
+		}
+		dir, statErr := remoteIsDir(ctx, ac, cleanDst)
+		ac.Close()
+		if statErr != nil {
+			return fmt.Errorf("destination %s:%s: %w", dstName, dstPath, statErr)
+		}
+		isDir = dir
+	}
+	if !isDir {
+		return fmt.Errorf("destination %s must be an existing directory or end with / when copying multiple sources", dst)
+	}
+	for _, src := range sources {
+		if err := copyRemoteToRemote(ctx, ns, src, dst, opts, factory); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type countingReader struct {
