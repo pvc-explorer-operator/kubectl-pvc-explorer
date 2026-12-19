@@ -51,6 +51,7 @@ func NewLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 			defer ac.Close()
 
 			recursive, _ := cmd.Flags().GetBool("recursive")
+			long, _ := cmd.Flags().GetBool("long")
 			var resp *client.ListResponse
 			if recursive {
 				resp, err = listFilesRecursive(ctx, ac, p)
@@ -61,11 +62,16 @@ func NewLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				return err
 			}
 
-			return renderFileList(cmd.OutOrStdout(), cleanRemotePath(p), resp, format)
+			return renderFileListWithOptions(cmd.OutOrStdout(), cleanRemotePath(p), resp, lsRenderOptions{
+				format: format,
+				long:   long,
+			})
 		},
 	}
 	addOutputFlag(cmd, "Output format: wide, json, yaml")
 	cmd.Flags().BoolP("recursive", "R", false, "List directories recursively")
+	cmd.Flags().BoolP("long", "l", false, "Long format with permissions, owner, group, size, and mtime")
+	cmd.Flags().BoolP("all", "a", false, "Show all entries (including hidden files)")
 	return cmd
 }
 
@@ -102,7 +108,16 @@ func listFilesRecursive(ctx context.Context, ac fileLister, root string) (*clien
 	return out, nil
 }
 
+type lsRenderOptions struct {
+	format string
+	long   bool
+}
+
 func renderFileList(w io.Writer, p string, resp *client.ListResponse, format string) error {
+	return renderFileListWithOptions(w, p, resp, lsRenderOptions{format: format})
+}
+
+func renderFileListWithOptions(w io.Writer, p string, resp *client.ListResponse, opts lsRenderOptions) error {
 	if resp == nil {
 		resp = &client.ListResponse{}
 	}
@@ -110,7 +125,7 @@ func renderFileList(w io.Writer, p string, resp *client.ListResponse, format str
 		resp.Entries = []client.FileEntry{}
 	}
 
-	switch format {
+	switch opts.format {
 	case outputJSON:
 		return writeJSON(w, resp)
 	case outputYAML:
@@ -118,7 +133,34 @@ func renderFileList(w io.Writer, p string, resp *client.ListResponse, format str
 	}
 
 	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
-	if format == outputWide {
+	if opts.long {
+		fmt.Fprintln(tw, "PERMISSIONS\tOWNER\tGROUP\tSIZE\tMODIFIED\tNAME")
+		for _, e := range resp.Entries {
+			size := fmt.Sprintf("%d", e.Size)
+			if e.IsDir {
+				size = "-"
+			}
+			mode := e.Mode
+			if mode == "" {
+				mode = e.Permissions
+			}
+			if mode == "" {
+				mode = "-"
+			}
+			owner := e.Owner
+			if owner == "" {
+				owner = "-"
+			}
+			group := e.Group
+			if group == "" {
+				group = "-"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", mode, owner, group, size, e.ModTime, e.Name)
+		}
+		return tw.Flush()
+	}
+
+	if opts.format == outputWide {
 		fmt.Fprintln(tw, "NAME\tSIZE\tTYPE\tMODIFIED\tPATH")
 	} else {
 		fmt.Fprintln(tw, "NAME\tSIZE\tTYPE\tMODIFIED")
@@ -132,7 +174,7 @@ func renderFileList(w io.Writer, p string, resp *client.ListResponse, format str
 		if e.IsDir {
 			size = "-"
 		}
-		if format == outputWide {
+		if opts.format == outputWide {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.Name, size, typ, e.ModTime, path.Join(p, e.Name))
 		} else {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Name, size, typ, e.ModTime)

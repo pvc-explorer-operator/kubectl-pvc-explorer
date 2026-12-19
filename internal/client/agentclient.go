@@ -250,10 +250,14 @@ func (c *AgentClient) GetConfig(ctx context.Context) (*AgentConfig, error) {
 }
 
 type FileEntry struct {
-	Name    string `json:"name"`
-	Size    int64  `json:"size"`
-	IsDir   bool   `json:"isDir"`
-	ModTime string `json:"modTime"`
+	Name        string `json:"name"`
+	Size        int64  `json:"size"`
+	IsDir       bool   `json:"isDir"`
+	ModTime     string `json:"modTime"`
+	Mode        string `json:"mode,omitempty"`
+	Permissions string `json:"permissions,omitempty"`
+	Owner       string `json:"owner,omitempty"`
+	Group       string `json:"group,omitempty"`
 }
 
 type ListResponse struct {
