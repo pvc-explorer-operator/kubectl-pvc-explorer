@@ -31,7 +31,7 @@ func NewSleepCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 			if err := k8s.SleepExplorer(ctx, ns, name); err != nil {
 				return fmt.Errorf("sleep: %w", err)
 			}
-			fmt.Println("done")
+			fmt.Fprintln(cmd.OutOrStdout(), "done")
 			return nil
 		},
 	}
