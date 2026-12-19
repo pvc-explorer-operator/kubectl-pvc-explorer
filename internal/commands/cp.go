@@ -28,8 +28,24 @@ type cpAgent interface {
 type cpAgentFactory func(ctx context.Context, ns, name string) (cpAgent, error)
 
 type cpOptions struct {
-	recursive bool
-	out       io.Writer
+	recursive   bool
+	out         io.Writer
+	progress    bool
+	progressOut io.Writer
+}
+
+func (o cpOptions) newProgress(label string, total int64) *progressBar {
+	if !o.progress || total <= progressThreshold {
+		return nil
+	}
+	out := o.progressOut
+	if out == nil {
+		out = o.out
+	}
+	if out == nil {
+		return nil
+	}
+	return newProgressBar(out, label, total)
 }
 
 func NewCpCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
@@ -73,8 +89,10 @@ Examples:
 				return client.NewAgentClient(ctx, k8s, ns, name)
 			}
 			return runCp(ctx, ns, args, cpOptions{
-				recursive: recursive,
-				out:       cmd.OutOrStdout(),
+				recursive:   recursive,
+				out:         cmd.OutOrStdout(),
+				progress:    isTerminalWriter(cmd.OutOrStdout()),
+				progressOut: cmd.ErrOrStderr(),
 			}, factory)
 		},
 	}
@@ -85,6 +103,9 @@ Examples:
 func runCp(ctx context.Context, ns string, args []string, opts cpOptions, factory cpAgentFactory) error {
 	if opts.out == nil {
 		opts.out = io.Discard
+	}
+	if opts.progress && opts.progressOut == nil {
+		opts.progressOut = opts.out
 	}
 	sources, dst := args[:len(args)-1], args[len(args)-1]
 
@@ -170,6 +191,11 @@ func copyRemoteToRemote(ctx context.Context, ns, src, dst string, opts cpOptions
 		}
 	}
 
+	var total int64
+	if opts.progress {
+		total = remoteFileSize(ctx, srcAC, cleanSrc)
+	}
+
 	rc, _, err := srcAC.DownloadStream(ctx, cleanSrc)
 	if err != nil {
 		return fmt.Errorf("download from source %s:%s: %w", srcName, srcPath, err)
@@ -177,8 +203,17 @@ func copyRemoteToRemote(ctx context.Context, ns, src, dst string, opts cpOptions
 	defer rc.Close()
 
 	counter := &countingReader{r: rc}
-	if err := dstAC.UploadStream(ctx, dir, filename, counter); err != nil {
-		return fmt.Errorf("upload to destination %s:%s: %w", dstName, dstPath, err)
+	var reader io.Reader = counter
+	bar := opts.newProgress("Copying", total)
+	if bar != nil {
+		reader = &progressReader{r: reader, bar: bar}
+	}
+	uploadErr := dstAC.UploadStream(ctx, dir, filename, reader)
+	if bar != nil {
+		bar.Finish()
+	}
+	if uploadErr != nil {
+		return fmt.Errorf("upload to destination %s:%s: %w", dstName, dstPath, uploadErr)
 	}
 	target := path.Join(dir, filename)
 	fmt.Fprintf(opts.out, "Copied %s:%s -> %s:%s (%d bytes)\n", srcName, cleanSrc, dstName, target, counter.n)
@@ -232,26 +267,46 @@ func download(ctx context.Context, ns, src, dst string, opts cpOptions, factory 
 }
 
 func downloadFile(ctx context.Context, ac cpAgent, name, p, dst string, opts cpOptions) error {
-	data, disp, err := ac.DownloadFile(ctx, p)
+	clean := cleanRemotePath(p)
+	var total int64
+	if opts.progress {
+		total = remoteFileSize(ctx, ac, clean)
+	}
+
+	rc, _, err := ac.DownloadStream(ctx, clean)
 	if err != nil {
 		return err
 	}
+	defer rc.Close()
 
 	out := dst
 	if out == "" || out == "." {
-		if strings.Contains(disp, "zip") {
-			out = "archive.zip"
-		} else {
-			out = filepath.Base(p)
-		}
+		out = filepath.Base(clean)
 	} else if info, staterr := os.Stat(out); staterr == nil && info.IsDir() {
-		out = filepath.Join(out, filepath.Base(p))
+		out = filepath.Join(out, filepath.Base(clean))
 	}
 
-	if err := os.WriteFile(out, data, 0644); err != nil {
+	f, err := os.OpenFile(out, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0644)
+	if err != nil {
 		return fmt.Errorf("write local file: %w", err)
 	}
-	fmt.Fprintf(opts.out, "Downloaded %s -> %s (%d bytes)\n", p, out, len(data))
+	reader := io.Reader(rc)
+	bar := opts.newProgress("Downloading", total)
+	if bar != nil {
+		reader = &progressReader{r: reader, bar: bar}
+	}
+	n, copyErr := io.Copy(f, reader)
+	if bar != nil {
+		bar.Finish()
+	}
+	closeErr := f.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	fmt.Fprintf(opts.out, "Downloaded %s -> %s (%d bytes)\n", p, out, n)
 	return nil
 }
 
@@ -296,6 +351,21 @@ func remoteBaseName(p string) string {
 		return ""
 	}
 	return path.Base(clean)
+}
+
+func remoteFileSize(ctx context.Context, ac cpAgent, p string) int64 {
+	clean := cleanRemotePath(p)
+	listing, err := ac.ListFiles(ctx, path.Dir(clean))
+	if err != nil {
+		return 0
+	}
+	base := path.Base(clean)
+	for _, entry := range listing.Entries {
+		if entry.Name == base && !entry.IsDir {
+			return entry.Size
+		}
+	}
+	return 0
 }
 
 func localDirTarget(dst, base string) string {
@@ -415,10 +485,9 @@ func upload(ctx context.Context, ns, src, name, dir string, opts cpOptions, fact
 	defer ac.Close()
 
 	if !info.IsDir() {
-		if err := ac.UploadFile(ctx, dir, src); err != nil {
+		if err := uploadLocalFile(ctx, ac, name, dir, src, dir, opts); err != nil {
 			return err
 		}
-		fmt.Fprintf(opts.out, "Uploaded %s -> %s:%s\n", src, name, dir)
 		return nil
 	}
 
@@ -438,12 +507,35 @@ func upload(ctx context.Context, ns, src, name, dir string, opts cpOptions, fact
 		if d.IsDir() {
 			return ac.Mkdir(ctx, remotePath)
 		}
-		if err := ac.UploadFile(ctx, path.Dir(remotePath), localPath); err != nil {
-			return err
-		}
-		fmt.Fprintf(opts.out, "Uploaded %s -> %s:%s\n", localPath, name, remotePath)
-		return nil
+		return uploadLocalFile(ctx, ac, name, path.Dir(remotePath), localPath, remotePath, opts)
 	})
+}
+
+func uploadLocalFile(ctx context.Context, ac cpAgent, name, dir, localPath, display string, opts cpOptions) error {
+	file, err := os.Open(localPath)
+	if err != nil {
+		return fmt.Errorf("open local file: %w", err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("stat local file: %w", err)
+	}
+
+	reader := io.Reader(file)
+	bar := opts.newProgress("Uploading", info.Size())
+	if bar != nil {
+		reader = &progressReader{r: reader, bar: bar}
+	}
+	uploadErr := ac.UploadStream(ctx, dir, filepath.Base(localPath), reader)
+	if bar != nil {
+		bar.Finish()
+	}
+	if uploadErr != nil {
+		return uploadErr
+	}
+	fmt.Fprintf(opts.out, "Uploaded %s -> %s:%s\n", localPath, name, display)
+	return nil
 }
 
 func joinRemote(base, rel string) string {
