@@ -76,6 +76,20 @@ func getK8sClient() (*client.K8sClient, error) {
 			k8sErr = err
 			return
 		}
+		retries, err := appConfig.ParseRetries()
+		if err != nil {
+			k8sErr = fmt.Errorf("config: %w", err)
+			return
+		}
+		if rootCmd.PersistentFlags().Changed("retries") {
+			flagRetries, _ := rootCmd.PersistentFlags().GetInt("retries")
+			if flagRetries < 1 {
+				k8sErr = fmt.Errorf("--retries must be positive, got %d", flagRetries)
+				return
+			}
+			retries = flagRetries
+		}
+		c.SetRetries(retries)
 		k8sClient = c
 	})
 	return k8sClient, k8sErr
@@ -99,12 +113,19 @@ var rootCmd = &cobra.Command{
 		if _, err := cfg.ParseTimeout(); err != nil {
 			return fmt.Errorf("config: %w", err)
 		}
+		if _, err := cfg.ParseRetries(); err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
 		appConfig = cfg
 		cmd.SetContext(config.WithContext(cmd.Context(), cfg))
 
 		timeout, _ := cmd.Flags().GetDuration("timeout")
 		if timeout < 0 {
 			return fmt.Errorf("--timeout must be non-negative, got %s", timeout)
+		}
+		retries, _ := cmd.Flags().GetInt("retries")
+		if cmd.Flags().Changed("retries") && retries < 1 {
+			return fmt.Errorf("--retries must be positive, got %d", retries)
 		}
 		return nil
 	},
@@ -130,6 +151,7 @@ func init() {
 	rootCmd.PersistentFlags().String("kubeconfig", "", "Path to kubeconfig file (default: config, $KUBECONFIG, or ~/.kube/config)")
 	rootCmd.PersistentFlags().String("context", "", "Kubeconfig context to use (default: current-context)")
 	rootCmd.PersistentFlags().Duration("timeout", 0, "Timeout for Kubernetes API and agent requests (e.g. 30s; 0 = no timeout)")
+	rootCmd.PersistentFlags().Int("retries", 0, "Maximum attempts for transient API failures (default 3; 0 = config/default)")
 
 	rootCmd.AddCommand(commands.NewListCmd(getK8sClient))
 	rootCmd.AddCommand(commands.NewCreateCmd(getK8sClient))

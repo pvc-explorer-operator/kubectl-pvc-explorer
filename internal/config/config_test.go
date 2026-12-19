@@ -24,6 +24,7 @@ func TestLoadFile(t *testing.T) {
 kubeconfig: /tmp/kubeconfig
 context: staging
 timeout: 45s
+retries: 4
 verbose: true
 `)
 	cfg, err := LoadFile(p)
@@ -31,7 +32,7 @@ verbose: true
 		t.Fatalf("LoadFile: %v", err)
 	}
 	if cfg.Namespace != "demo" || cfg.Kubeconfig != "/tmp/kubeconfig" ||
-		cfg.Context != "staging" || cfg.Timeout != "45s" || !cfg.Verbose {
+		cfg.Context != "staging" || cfg.Timeout != "45s" || cfg.Retries != 4 || !cfg.Verbose {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }
@@ -135,5 +136,19 @@ func TestContextHelpers(t *testing.T) {
 	ctx := WithContext(context.Background(), &Config{Namespace: "demo"})
 	if cfg := FromContext(ctx); cfg.Namespace != "demo" {
 		t.Fatalf("expected stored config, got %+v", cfg)
+	}
+}
+
+func TestParseRetries(t *testing.T) {
+	n, err := (&Config{}).ParseRetries()
+	if err != nil || n != DefaultRetries {
+		t.Fatalf("default ParseRetries = %d, %v", n, err)
+	}
+	n, err = (&Config{Retries: 5}).ParseRetries()
+	if err != nil || n != 5 {
+		t.Fatalf("ParseRetries(5) = %d, %v", n, err)
+	}
+	if _, err := (&Config{Retries: -1}).ParseRetries(); err == nil {
+		t.Fatal("expected error for negative retries")
 	}
 }

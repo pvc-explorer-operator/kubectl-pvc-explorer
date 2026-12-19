@@ -13,6 +13,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -32,6 +33,9 @@ type AgentClient struct {
 	errCh     chan error
 	localPort int
 	started   bool
+
+	retries    int
+	retryDelay time.Duration
 }
 
 func NewAgentClient(ctx context.Context, k8s *K8sClient, ns, name string) (*AgentClient, error) {
@@ -55,13 +59,15 @@ func NewAgentClient(ctx context.Context, k8s *K8sClient, ns, name string) (*Agen
 	}
 
 	return &AgentClient{
-		token:   token,
-		podName: podName,
-		ns:      ns,
-		port:    int(e.Spec.Port),
-		typed:   k8s.typed,
-		config:  k8s.config,
-		errCh:   make(chan error, 1),
+		token:      token,
+		podName:    podName,
+		ns:         ns,
+		port:       int(e.Spec.Port),
+		typed:      k8s.typed,
+		config:     k8s.config,
+		errCh:      make(chan error, 1),
+		retries:    k8s.retries,
+		retryDelay: k8s.retryDelay,
 	}, nil
 }
 
@@ -122,21 +128,87 @@ func (c *AgentClient) doRequest(ctx context.Context, method, agentPath string, h
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d%s", c.localPort, agentPath), body)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
+	snapshot, replayable := bodySnapshot(body)
+	canRetry := body == nil || replayable
+	attempts := retryAttempts(c.retries)
+	base := retryBaseDelay(c.retryDelay)
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d%s", c.localPort, agentPath)
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("agent request: %w", err)
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		var attemptBody io.Reader
+		if body != nil {
+			if replayable {
+				attemptBody = bytes.NewReader(snapshot)
+			} else {
+				attemptBody = body
+			}
+		}
+
+		req, err := http.NewRequestWithContext(ctx, method, endpoint, attemptBody)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+c.token)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+
+		client := &http.Client{}
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = fmt.Errorf("agent request: %w", err)
+			if attempt >= attempts || !canRetry || !isRetryableError(err) {
+				return nil, lastErr
+			}
+			if waitErr := waitRetry(ctx, base, attempt); waitErr != nil {
+				return nil, lastErr
+			}
+			continue
+		}
+		if isRetryableStatus(resp.StatusCode) && attempt < attempts && canRetry {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			lastErr = fmt.Errorf("agent request: %s", resp.Status)
+			if waitErr := waitRetry(ctx, base, attempt); waitErr != nil {
+				return nil, lastErr
+			}
+			continue
+		}
+		return resp, nil
 	}
-	return resp, nil
+	if lastErr == nil {
+		lastErr = fmt.Errorf("agent request failed")
+	}
+	return nil, lastErr
+}
+
+func isRetryableStatus(code int) bool {
+	return code == http.StatusTooManyRequests || code >= 500
+}
+
+// bodySnapshot copies a replayable request body so it can be resent on retry.
+func bodySnapshot(body io.Reader) ([]byte, bool) {
+	if body == nil {
+		return nil, true
+	}
+	switch b := body.(type) {
+	case *bytes.Buffer:
+		return append([]byte(nil), b.Bytes()...), true
+	case *bytes.Reader:
+		data := make([]byte, b.Len())
+		if _, err := io.ReadFull(b, data); err != nil {
+			return nil, false
+		}
+		return data, true
+	case *strings.Reader:
+		data := make([]byte, b.Len())
+		if _, err := io.ReadFull(b, data); err != nil {
+			return nil, false
+		}
+		return data, true
+	}
+	return nil, false
 }
 
 type AgentConfig struct {
