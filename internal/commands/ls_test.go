@@ -169,3 +169,81 @@ func TestListFilesRecursiveError(t *testing.T) {
 		t.Fatalf("expected subdir listing error, got %v", err)
 	}
 }
+
+func TestLsLongAndAllFlags(t *testing.T) {
+	cmd := NewLsCmd(func() (*pvclient.K8sClient, error) {
+		t.Fatal("getK8s should not be called for flag check")
+		return nil, nil
+	})
+	if f := cmd.Flags().Lookup("long"); f == nil || f.Shorthand != "l" {
+		t.Fatalf("expected -l/--long flag, got %+v", f)
+	}
+	if f := cmd.Flags().Lookup("all"); f == nil || f.Shorthand != "a" {
+		t.Fatalf("expected -a/--all flag, got %+v", f)
+	}
+	cmd.SetArgs([]string{"demo", "/data", "-la"})
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	// Parsing should accept the combined -la shorthand; execution stops at getK8s.
+	err := cmd.ParseFlags([]string{"-la"})
+	if err != nil {
+		t.Fatalf("ParseFlags -la: %v", err)
+	}
+	long, _ := cmd.Flags().GetBool("long")
+	all, _ := cmd.Flags().GetBool("all")
+	if !long || !all {
+		t.Fatalf("expected long=%v all=%v, both true", long, all)
+	}
+}
+
+func TestRenderFileListLong(t *testing.T) {
+	resp := &pvclient.ListResponse{
+		Path: "/data",
+		Entries: []pvclient.FileEntry{
+			{
+				Name:    "README.md",
+				Size:    42,
+				ModTime: "2026-01-02T03:04:05Z",
+				Mode:    "-rw-r--r--",
+				Owner:   "alice",
+				Group:   "staff",
+			},
+			{
+				Name:    "sub",
+				IsDir:   true,
+				ModTime: "2026-01-02T03:04:05Z",
+				Mode:    "drwxr-xr-x",
+				Owner:   "bob",
+				Group:   "wheel",
+			},
+		},
+	}
+	var out bytes.Buffer
+	if err := renderFileListWithOptions(&out, "/data", resp, lsRenderOptions{long: true}); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	got := out.String()
+	for _, want := range []string{
+		"PERMISSIONS", "OWNER", "GROUP", "SIZE", "MODIFIED", "NAME",
+		"-rw-r--r--", "alice", "staff", "42", "README.md",
+		"drwxr-xr-x", "bob", "wheel", "sub",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("long output missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestRenderFileListLongMissingMetadata(t *testing.T) {
+	var out bytes.Buffer
+	if err := renderFileListWithOptions(&out, "/data", testFileListResponse(), lsRenderOptions{long: true}); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	got := out.String()
+	if !strings.Contains(got, "-") {
+		t.Fatalf("expected fallback dashes in long output:\n%s", got)
+	}
+	if !strings.Contains(got, "README.md") || !strings.Contains(got, "2026-01-02T03:04:05Z") {
+		t.Fatalf("long output missing file fields:\n%s", got)
+	}
+}
