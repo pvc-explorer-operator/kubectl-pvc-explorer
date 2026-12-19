@@ -21,6 +21,7 @@ func NewScopeCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 	}
 	cmd.AddCommand(newScopeListCmd(getK8s))
 	cmd.AddCommand(newScopeInfoCmd(getK8s))
+	cmd.AddCommand(newScopeLsCmd(getK8s))
 	return cmd
 }
 
@@ -110,6 +111,44 @@ func newScopeInfoCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 	}
 	addOutputFlag(cmd, "Output format: json, yaml")
 	cmd.Flags().Bool("explorers", false, "Include explorers owned by the scope")
+	return cmd
+}
+
+func newScopeLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "ls <name>",
+		Short: "List explorers owned by a PVCExplorerScope",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := getOutputFormat(cmd)
+			if err != nil {
+				return err
+			}
+			name := args[0]
+
+			ctx, cancel, err := commandContext(cmd)
+			if err != nil {
+				return err
+			}
+			defer cancel()
+
+			k8s, err := getK8s()
+			if err != nil {
+				return err
+			}
+
+			explorers, err := k8s.ListScopeExplorers(ctx, name)
+			if err != nil {
+				return err
+			}
+			summaries := make([]client.ExplorerSummary, 0, len(explorers))
+			for _, e := range explorers {
+				summaries = append(summaries, client.ToSummary(e))
+			}
+			return renderScopeExplorers(cmd.OutOrStdout(), summaries, format)
+		},
+	}
+	addOutputFlag(cmd, "Output format: wide, json, yaml")
 	return cmd
 }
 
