@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"sort"
+	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/client"
 	"github.com/spf13/cobra"
@@ -22,6 +25,11 @@ func NewLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			format, err := getOutputFormat(cmd)
+			if err != nil {
+				return err
+			}
+			sortFlag, _ := cmd.Flags().GetString("sort")
+			sortBy, err := parseSortKey(sortFlag)
 			if err != nil {
 				return err
 			}
@@ -67,6 +75,7 @@ func NewLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				format: format,
 				long:   long,
 				human:  human,
+				sortBy: sortBy,
 			})
 		},
 	}
@@ -75,6 +84,7 @@ func NewLsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 	cmd.Flags().BoolP("long", "l", false, "Long format with permissions, owner, group, size, and mtime")
 	cmd.Flags().BoolP("all", "a", false, "Show all entries (including hidden files)")
 	cmd.Flags().BoolP("human", "h", false, "Human-readable sizes (e.g. 1.5 KB)")
+	cmd.Flags().String("sort", "name", "Sort entries by name, size, or time")
 	// Reserve --help without -h so -h can mean human-readable sizes.
 	cmd.Flags().Bool("help", false, "help for ls")
 	return cmd
@@ -117,6 +127,49 @@ type lsRenderOptions struct {
 	format string
 	long   bool
 	human  bool
+	sortBy string
+}
+
+func parseSortKey(s string) (string, error) {
+	key := strings.ToLower(strings.TrimSpace(s))
+	if key == "" {
+		key = "name"
+	}
+	switch key {
+	case "name", "size", "time":
+		return key, nil
+	default:
+		return "", fmt.Errorf("unsupported sort %q (supported: name, size, time)", s)
+	}
+}
+
+func sortFileEntries(entries []client.FileEntry, by string) {
+	key, err := parseSortKey(by)
+	if err != nil {
+		key = "name"
+	}
+	modTime := func(e client.FileEntry) time.Time {
+		t, err := time.Parse(time.RFC3339Nano, e.ModTime)
+		if err != nil {
+			return time.Time{}
+		}
+		return t
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		switch key {
+		case "size":
+			if a.Size != b.Size {
+				return a.Size < b.Size
+			}
+		case "time":
+			at, bt := modTime(a), modTime(b)
+			if !at.Equal(bt) {
+				return at.Before(bt)
+			}
+		}
+		return a.Name < b.Name
+	})
 }
 
 func humanSize(n int64) string {
@@ -152,6 +205,12 @@ func renderFileListWithOptions(w io.Writer, p string, resp *client.ListResponse,
 	if resp == nil {
 		resp = &client.ListResponse{}
 	}
+	entries := make([]client.FileEntry, len(resp.Entries))
+	copy(entries, resp.Entries)
+	sortFileEntries(entries, opts.sortBy)
+	ordered := *resp
+	ordered.Entries = entries
+	resp = &ordered
 	if resp.Entries == nil {
 		resp.Entries = []client.FileEntry{}
 	}

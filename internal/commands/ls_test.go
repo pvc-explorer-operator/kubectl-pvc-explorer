@@ -305,3 +305,85 @@ func TestLsHumanFlagAndRender(t *testing.T) {
 		}
 	}
 }
+
+func TestLsSortFlag(t *testing.T) {
+	cmd := NewLsCmd(func() (*pvclient.K8sClient, error) {
+		t.Fatal("getK8s should not be called for flag check")
+		return nil, nil
+	})
+	f := cmd.Flags().Lookup("sort")
+	if f == nil {
+		t.Fatal("expected --sort flag")
+	}
+	if f.DefValue != "name" {
+		t.Fatalf("expected default sort name, got %q", f.DefValue)
+	}
+	if _, err := parseSortKey("size"); err != nil {
+		t.Fatalf("parseSortKey size: %v", err)
+	}
+	if _, err := parseSortKey("bogus"); err == nil {
+		t.Fatal("expected error for bogus sort key")
+	}
+}
+
+func TestLsRejectsInvalidSort(t *testing.T) {
+	cmd := NewLsCmd(func() (*pvclient.K8sClient, error) {
+		t.Fatal("getK8s should not be called for invalid sort")
+		return nil, nil
+	})
+	cmd.SetArgs([]string{"demo", "/data", "--sort=bogus"})
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "unsupported sort") {
+		t.Fatalf("expected unsupported sort error, got %v", err)
+	}
+}
+
+func TestRenderFileListSort(t *testing.T) {
+	entries := []pvclient.FileEntry{
+		{Name: "b.txt", Size: 20, ModTime: "2026-01-03T00:00:00Z"},
+		{Name: "a.txt", Size: 30, ModTime: "2026-01-01T00:00:00Z"},
+		{Name: "c.txt", Size: 10, ModTime: "2026-01-02T00:00:00Z"},
+		{Name: "d.txt", Size: 10, ModTime: "2026-01-02T00:00:00Z"},
+	}
+	names := func(format string, sortBy string) string {
+		resp := &pvclient.ListResponse{Path: "/data", Entries: entries}
+		var out bytes.Buffer
+		if err := renderFileListWithOptions(&out, "/data", resp, lsRenderOptions{
+			format: format,
+			sortBy: sortBy,
+		}); err != nil {
+			t.Fatalf("render %s/%s: %v", format, sortBy, err)
+		}
+		// Verify the caller's slice was not mutated.
+		if entries[0].Name != "b.txt" {
+			t.Fatalf("input entries mutated: %v", entries)
+		}
+		return out.String()
+	}
+
+	// Default sort is by name.
+	got := names(outputDefault, "")
+	idxA, idxB, idxC := strings.Index(got, "a.txt"), strings.Index(got, "b.txt"), strings.Index(got, "c.txt")
+	if !(idxA < idxB && idxB < idxC) {
+		t.Fatalf("name sort order wrong:\n%s", got)
+	}
+
+	got = names(outputDefault, "size")
+	idxC, idxD, idxB, idxA := strings.Index(got, "c.txt"), strings.Index(got, "d.txt"), strings.Index(got, "b.txt"), strings.Index(got, "a.txt")
+	if !(idxC < idxD && idxD < idxB && idxB < idxA) {
+		t.Fatalf("size sort order wrong:\n%s", got)
+	}
+
+	got = names(outputDefault, "time")
+	idxA, idxC, idxD, idxB = strings.Index(got, "a.txt"), strings.Index(got, "c.txt"), strings.Index(got, "d.txt"), strings.Index(got, "b.txt")
+	if !(idxA < idxC && idxC < idxD && idxD < idxB) {
+		t.Fatalf("time sort order wrong:\n%s", got)
+	}
+
+	// JSON output is sorted too.
+	jsonOut := names(outputJSON, "size")
+	if !(strings.Index(jsonOut, `"c.txt"`) < strings.Index(jsonOut, `"a.txt"`)) {
+		t.Fatalf("json size sort order wrong:\n%s", jsonOut)
+	}
+}
