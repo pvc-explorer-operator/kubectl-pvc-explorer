@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/term"
@@ -24,6 +25,7 @@ func isTerminalWriter(w io.Writer) bool {
 
 type progressBar struct {
 	out      io.Writer
+	group    *progressGroup
 	label    string
 	total    int64
 	current  int64
@@ -47,7 +49,25 @@ func newProgressBar(out io.Writer, label string, total int64) *progressBar {
 }
 
 func (p *progressBar) Add(n int64) {
-	if n <= 0 || p.done {
+	if n <= 0 {
+		return
+	}
+	if p.group != nil {
+		p.group.mu.Lock()
+		defer p.group.mu.Unlock()
+		if p.done {
+			return
+		}
+		p.current += n
+		now := p.now()
+		if p.current < p.total && now.Sub(p.lastDraw) < progressInterval {
+			return
+		}
+		p.lastDraw = now
+		p.group.renderLocked(now)
+		return
+	}
+	if p.done {
 		return
 	}
 	p.current += n
@@ -55,10 +75,24 @@ func (p *progressBar) Add(n int64) {
 	if p.current < p.total && now.Sub(p.lastDraw) < progressInterval {
 		return
 	}
-	p.draw(now)
+	p.lastDraw = now
+	p.drawStandalone(now)
 }
 
 func (p *progressBar) Finish() {
+	if p.group != nil {
+		p.group.mu.Lock()
+		defer p.group.mu.Unlock()
+		if p.done {
+			return
+		}
+		p.done = true
+		if p.out == nil || p.total <= 0 {
+			return
+		}
+		p.group.finishLocked(p, p.now())
+		return
+	}
 	if p.done {
 		return
 	}
@@ -66,15 +100,28 @@ func (p *progressBar) Finish() {
 	if p.out == nil || p.total <= 0 {
 		return
 	}
-	p.draw(p.now())
+	p.drawStandalone(p.now())
 	_, _ = io.WriteString(p.out, "\n")
 }
 
-func (p *progressBar) draw(now time.Time) {
+func (p *progressBar) drawStandalone(now time.Time) {
 	if p.out == nil || p.total <= 0 {
 		return
 	}
 	p.lastDraw = now
+	line := formatProgressLine(p, now)
+	padding := ""
+	if p.lastLen > len(line) {
+		padding = strings.Repeat(" ", p.lastLen-len(line))
+	}
+	p.lastLen = len(line)
+	_, _ = io.WriteString(p.out, "\r"+line+padding)
+}
+
+func formatProgressLine(p *progressBar, now time.Time) string {
+	if p.total <= 0 {
+		return ""
+	}
 	cur := p.current
 	if cur > p.total {
 		cur = p.total
@@ -105,7 +152,7 @@ func (p *progressBar) draw(now time.Time) {
 	}
 	bar := strings.Repeat("#", filled) + strings.Repeat("-", progressWidth-filled)
 
-	line := fmt.Sprintf("%s %s / %s [%s] %3.0f%% %s/s ETA %s",
+	return fmt.Sprintf("%s %s / %s [%s] %3.0f%% %s/s ETA %s",
 		p.label,
 		humanBytes(uint64(cur)),
 		humanBytes(uint64(p.total)),
@@ -114,12 +161,6 @@ func (p *progressBar) draw(now time.Time) {
 		humanBytes(uint64(speed)),
 		formatETA(eta),
 	)
-	padding := ""
-	if p.lastLen > len(line) {
-		padding = strings.Repeat(" ", p.lastLen-len(line))
-	}
-	p.lastLen = len(line)
-	_, _ = io.WriteString(p.out, "\r"+line+padding)
 }
 
 func formatETA(d time.Duration) string {
@@ -144,4 +185,87 @@ func (p *progressReader) Read(b []byte) (int, error) {
 		p.bar.Add(int64(n))
 	}
 	return n, err
+}
+
+// progressGroup renders multiple concurrent progress bars as a single
+// redrawn block so parallel transfers do not overwrite each other.
+type progressGroup struct {
+	mu    sync.Mutex
+	out   io.Writer
+	bars  []*progressBar
+	drawn int
+}
+
+func newProgressGroup(out io.Writer) *progressGroup {
+	return &progressGroup{out: out}
+}
+
+func (g *progressGroup) add(label string, total int64) *progressBar {
+	now := time.Now
+	p := &progressBar{
+		out:   g.out,
+		group: g,
+		label: label,
+		total: total,
+		start: now(),
+		now:   now,
+	}
+	g.mu.Lock()
+	g.bars = append(g.bars, p)
+	g.mu.Unlock()
+	return p
+}
+
+func (g *progressGroup) renderLocked(now time.Time) {
+	var sb strings.Builder
+	if g.drawn > 0 {
+		fmt.Fprintf(&sb, "\r\033[%dA", g.drawn)
+	}
+	lines := len(g.bars)
+	total := g.drawn
+	if lines > total {
+		total = lines
+	}
+	for i := 0; i < total; i++ {
+		sb.WriteString("\r\033[K")
+		if i < lines {
+			sb.WriteString(formatProgressLine(g.bars[i], now))
+		}
+		sb.WriteString("\n")
+	}
+	g.drawn = lines
+	_, _ = io.WriteString(g.out, sb.String())
+}
+
+func (g *progressGroup) finishLocked(b *progressBar, now time.Time) {
+	idx := -1
+	for i, bar := range g.bars {
+		if bar == b {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	g.bars = append(g.bars[:idx], g.bars[idx+1:]...)
+
+	var sb strings.Builder
+	if g.drawn > 0 {
+		fmt.Fprintf(&sb, "\r\033[%dA", g.drawn)
+	}
+	sb.WriteString("\r\033[K")
+	sb.WriteString(formatProgressLine(b, now))
+	sb.WriteString("\n")
+	for _, bar := range g.bars {
+		sb.WriteString("\r\033[K")
+		sb.WriteString(formatProgressLine(bar, now))
+		sb.WriteString("\n")
+	}
+	printed := 1 + len(g.bars)
+	for i := printed; i < g.drawn; i++ {
+		sb.WriteString("\r\033[K\n")
+	}
+	g.drawn = len(g.bars)
+	_, _ = io.WriteString(g.out, sb.String())
 }

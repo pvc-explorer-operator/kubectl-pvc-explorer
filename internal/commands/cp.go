@@ -30,16 +30,21 @@ type cpAgent interface {
 type cpAgentFactory func(ctx context.Context, ns, name string) (cpAgent, error)
 
 type cpOptions struct {
-	recursive   bool
-	checksum    bool
-	out         io.Writer
-	progress    bool
-	progressOut io.Writer
+	recursive     bool
+	checksum      bool
+	concurrency   int
+	out           io.Writer
+	progress      bool
+	progressOut   io.Writer
+	progressGroup *progressGroup
 }
 
 func (o cpOptions) newProgress(label string, total int64) *progressBar {
 	if !o.progress || total <= progressThreshold {
 		return nil
+	}
+	if o.progressGroup != nil {
+		return o.progressGroup.add(label, total)
 	}
 	out := o.progressOut
 	if out == nil {
@@ -56,7 +61,8 @@ func NewCpCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 		Use:   "cp <src>... <dst>",
 		Short: "Copy files between local and PVCExplorer",
 		Long: `Copy files. Remote paths use the format <name>:<path>.
-Multiple sources are supported (shell globs expand automatically).
+Multiple sources are supported (shell globs expand automatically) and are
+transferred concurrently (--concurrency, default 4).
 Remote source paths support shell-style glob patterns (*, ?, [...]).
 All sources must share the same type (all local or all remote).
 If destination is just an explorer name (no colon), uploads to root.
@@ -70,13 +76,17 @@ Examples:
   kubectl pvc cp -r production-data:/data/logs ./logs
   kubectl pvc cp --checksum production-data:/data/file.txt backup-data:/backup/
   kubectl pvc cp production-data:/data/file.txt backup-data:/backup/
-  kubectl pvc cp config/samples/* demo-cache -n demo`,
+  kubectl pvc cp --concurrency 8 config/samples/* demo-cache -n demo`,
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ns := resolveNamespace(cmd)
 
 			recursive, _ := cmd.Flags().GetBool("recursive")
 			checksum, _ := cmd.Flags().GetBool("checksum")
+			concurrency, _ := cmd.Flags().GetInt("concurrency")
+			if concurrency < 1 {
+				return fmt.Errorf("--concurrency must be at least 1, got %d", concurrency)
+			}
 
 			ctx, cancel, err := commandContext(cmd)
 			if err != nil {
@@ -98,6 +108,7 @@ Examples:
 			return runCp(ctx, ns, args, cpOptions{
 				recursive:   recursive,
 				checksum:    checksum,
+				concurrency: concurrency,
 				out:         cmd.OutOrStdout(),
 				progress:    isTerminalWriter(cmd.OutOrStdout()),
 				progressOut: cmd.ErrOrStderr(),
@@ -106,15 +117,32 @@ Examples:
 	}
 	cmd.Flags().BoolP("recursive", "r", false, "Copy directories recursively")
 	cmd.Flags().Bool("checksum", false, "Verify transfers with SHA256 checksums")
+	cmd.Flags().IntP("concurrency", "j", 4, "Maximum number of concurrent file transfers")
 	return cmd
 }
 
 func runCp(ctx context.Context, ns string, args []string, opts cpOptions, factory cpAgentFactory) error {
+	if opts.concurrency < 1 {
+		opts.concurrency = 1
+	}
 	if opts.out == nil {
 		opts.out = io.Discard
 	}
+	progressFellBackToOut := false
 	if opts.progress && opts.progressOut == nil {
 		opts.progressOut = opts.out
+		progressFellBackToOut = true
+	}
+	if opts.concurrency > 1 {
+		lockedOut := newLockedWriter(opts.out)
+		opts.out = lockedOut
+		if opts.progressOut != nil {
+			if progressFellBackToOut {
+				opts.progressOut = lockedOut
+			} else {
+				opts.progressOut = newLockedWriter(opts.progressOut)
+			}
+		}
 	}
 	sources, dst := args[:len(args)-1], args[len(args)-1]
 
@@ -123,6 +151,10 @@ func runCp(ctx context.Context, ns string, args []string, opts cpOptions, factor
 		return err
 	}
 	sources = expandedSources
+
+	if opts.progress && opts.concurrency > 1 && len(sources) > 1 {
+		opts.progressGroup = newProgressGroup(opts.progressOut)
+	}
 
 	remoteSources := 0
 	for _, s := range sources {
@@ -171,12 +203,9 @@ func multiRemoteCopy(ctx context.Context, ns string, sources []string, dst strin
 	if !isDir {
 		return fmt.Errorf("destination %s must be an existing directory or end with / when copying multiple sources", dst)
 	}
-	for _, src := range sources {
-		if err := copyRemoteToRemote(ctx, ns, src, dst, opts, factory); err != nil {
-			return err
-		}
-	}
-	return nil
+	return runInParallel(ctx, sources, opts.concurrency, func(src string) error {
+		return copyRemoteToRemote(ctx, ns, src, dst, opts, factory)
+	})
 }
 
 type countingReader struct {
@@ -257,7 +286,7 @@ func copyRemoteToRemote(ctx context.Context, ns, src, dst string, opts cpOptions
 
 	counter := &countingReader{r: rc}
 	var reader io.Reader = counter
-	bar := opts.newProgress("Copying", total)
+	bar := opts.newProgress("Copying "+path.Base(cleanSrc), total)
 	if bar != nil {
 		reader = &progressReader{r: reader, bar: bar}
 	}
@@ -298,12 +327,9 @@ func multiDownload(ctx context.Context, ns string, sources []string, dst string,
 			return fmt.Errorf("destination %q must be an existing directory when copying multiple sources", dst)
 		}
 	}
-	for _, src := range sources {
-		if err := download(ctx, ns, src, dst, opts, factory); err != nil {
-			return err
-		}
-	}
-	return nil
+	return runInParallel(ctx, sources, opts.concurrency, func(src string) error {
+		return download(ctx, ns, src, dst, opts, factory)
+	})
 }
 
 func download(ctx context.Context, ns, src, dst string, opts cpOptions, factory cpAgentFactory) error {
@@ -361,7 +387,7 @@ func downloadFile(ctx context.Context, ac cpAgent, name, p, dst string, opts cpO
 		return fmt.Errorf("write local file: %w", err)
 	}
 	reader := io.Reader(rc)
-	bar := opts.newProgress("Downloading", total)
+	bar := opts.newProgress("Downloading "+filepath.Base(clean), total)
 	if bar != nil {
 		reader = &progressReader{r: reader, bar: bar}
 	}
@@ -559,15 +585,12 @@ func multiUpload(ctx context.Context, ns string, sources []string, dst string, o
 	if p == "" {
 		p = "/"
 	}
-	for _, src := range sources {
+	return runInParallel(ctx, sources, opts.concurrency, func(src string) error {
 		if isRemote(src) {
 			return fmt.Errorf("mixed source types: %q is a remote path", src)
 		}
-		if err := upload(ctx, ns, src, name, p, opts, factory); err != nil {
-			return err
-		}
-	}
-	return nil
+		return upload(ctx, ns, src, name, p, opts, factory)
+	})
 }
 
 func upload(ctx context.Context, ns, src, name, dir string, opts cpOptions, factory cpAgentFactory) error {
@@ -631,7 +654,7 @@ func uploadLocalFile(ctx context.Context, ac cpAgent, name, dir, localPath, disp
 	}
 
 	reader := io.Reader(file)
-	bar := opts.newProgress("Uploading", info.Size())
+	bar := opts.newProgress("Uploading "+filepath.Base(localPath), info.Size())
 	if bar != nil {
 		reader = &progressReader{r: reader, bar: bar}
 	}

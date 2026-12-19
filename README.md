@@ -372,6 +372,20 @@ destination SHA256 is computed after it. A mismatch prints a warning and causes
 the command to exit non-zero. For recursive directory copies, each file is
 verified.
 
+Multiple sources (including remote glob expansions) are transferred in parallel.
+The default concurrency level is 4; configure it with `--concurrency` / `-j`:
+
+```bash
+# Copy multiple sources with up to 8 parallel transfers
+kubectl pvc cp --concurrency 8 ./logs/*.log my-pvc:/data/
+
+# Sequential transfers
+kubectl pvc cp --concurrency 1 production-data:/data/*.log backup-data:/backup/
+```
+
+Concurrent progress bars are rendered together as a block on stderr. Progress
+is still disabled when stdout is redirected or piped.
+
 ### Execute commands in the agent pod
 
 ```bash

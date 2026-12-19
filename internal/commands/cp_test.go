@@ -11,12 +11,16 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/pvc-explorer-operator/kubectl-pvc-explorer/internal/client"
 )
 
 type fakeRemote struct {
+	mu           sync.Mutex
 	files        map[string][]byte
 	dirs         map[string]bool
 	uploads      []string
@@ -40,6 +44,12 @@ func cleanRemote(p string) string {
 }
 
 func (f *fakeRemote) ensureDir(p string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ensureDirLocked(p)
+}
+
+func (f *fakeRemote) ensureDirLocked(p string) {
 	p = cleanRemote(p)
 	for {
 		f.dirs[p] = true
@@ -51,18 +61,24 @@ func (f *fakeRemote) ensureDir(p string) {
 }
 
 func (f *fakeRemote) UploadStream(_ context.Context, dir, filename string, r io.Reader) error {
-	if f.failUpload != nil {
-		return f.failUpload
+	f.mu.Lock()
+	fail := f.failUpload
+	hook := f.uploadHook
+	f.mu.Unlock()
+	if fail != nil {
+		return fail
 	}
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return err
 	}
-	if f.uploadHook != nil {
-		data = f.uploadHook(data)
+	if hook != nil {
+		data = hook(data)
 	}
 	target := path.Join(cleanRemote(dir), filename)
-	f.ensureDir(path.Dir(target))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ensureDirLocked(path.Dir(target))
 	f.files[target] = data
 	f.uploads = append(f.uploads, dir+"|"+filename)
 	return nil
@@ -82,14 +98,20 @@ func (f *fakeRemote) DownloadStream(_ context.Context, p string) (io.ReadCloser,
 	if err != nil {
 		return nil, "", err
 	}
+	f.mu.Lock()
 	f.streamReads++
-	if f.downloadHook != nil {
-		data = f.downloadHook(f.streamReads, data)
+	call := f.streamReads
+	hook := f.downloadHook
+	f.mu.Unlock()
+	if hook != nil {
+		data = hook(call, data)
 	}
 	return io.NopCloser(bytes.NewReader(data)), disp, nil
 }
 
 func (f *fakeRemote) DownloadFile(_ context.Context, p string) ([]byte, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	clean := cleanRemote(p)
 	if f.dirs[clean] {
 		var buf bytes.Buffer
@@ -128,6 +150,8 @@ func (f *fakeRemote) DownloadFile(_ context.Context, p string) ([]byte, string, 
 }
 
 func (f *fakeRemote) ListFiles(_ context.Context, p string) (*client.ListResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	clean := cleanRemote(p)
 	if !f.dirs[clean] {
 		return nil, fmt.Errorf("list files: 404 not found")
@@ -154,12 +178,16 @@ func (f *fakeRemote) ListFiles(_ context.Context, p string) (*client.ListRespons
 
 func (f *fakeRemote) Mkdir(_ context.Context, p string) error {
 	clean := cleanRemote(p)
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.mkdirs = append(f.mkdirs, clean)
-	f.ensureDir(clean)
+	f.ensureDirLocked(clean)
 	return nil
 }
 
 func (f *fakeRemote) Close() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.closes++
 }
 
@@ -992,6 +1020,185 @@ func TestCpChecksumDirectories(t *testing.T) {
 			t.Fatalf("unexpected warning: %q", errOut.String())
 		}
 	})
+}
+
+func updateMaxAtomic(max *atomic.Int32, n int32) {
+	for {
+		old := max.Load()
+		if n <= old || max.CompareAndSwap(old, n) {
+			return
+		}
+	}
+}
+
+func TestNewCpCmdConcurrencyFlag(t *testing.T) {
+	cmd := NewCpCmd(func() (*client.K8sClient, error) {
+		t.Fatal("getK8s should not be called for flag check")
+		return nil, nil
+	})
+	f := cmd.Flags().Lookup("concurrency")
+	if f == nil {
+		t.Fatal("expected --concurrency flag")
+	}
+	if f.DefValue != "4" {
+		t.Fatalf("expected default concurrency 4, got %q", f.DefValue)
+	}
+	if f.Shorthand != "j" {
+		t.Fatalf("expected -j shorthand, got %q", f.Shorthand)
+	}
+}
+
+func TestCpRejectsInvalidConcurrency(t *testing.T) {
+	for _, flag := range []string{"--concurrency=0", "--concurrency=-1"} {
+		cmd := NewCpCmd(func() (*client.K8sClient, error) {
+			t.Fatal("getK8s should not be called with invalid concurrency")
+			return nil, nil
+		})
+		cmd.SilenceErrors = true
+		cmd.SilenceUsage = true
+		cmd.SetArgs([]string{"a", "b", flag})
+		if err := cmd.Execute(); err == nil {
+			t.Fatalf("expected error for %s", flag)
+		}
+	}
+}
+
+func TestCpUploadMultipleSourcesConcurrentWithProgress(t *testing.T) {
+	dir := t.TempDir()
+	f1 := filepath.Join(dir, "file-a.bin")
+	f2 := filepath.Join(dir, "file-b.bin")
+	writeSizedFile(t, f1, progressThreshold+1)
+	writeSizedFile(t, f2, progressThreshold+1)
+
+	remote := newFakeRemote()
+	var inFlight, maxInFlight atomic.Int32
+	started := make(chan struct{})
+	var once sync.Once
+	remote.uploadHook = func(data []byte) []byte {
+		n := inFlight.Add(1)
+		updateMaxAtomic(&maxInFlight, n)
+		if n == 2 {
+			once.Do(func() { close(started) })
+		}
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+		}
+		inFlight.Add(-1)
+		return data
+	}
+
+	var out, progress bytes.Buffer
+	err := runCp(context.Background(), "ns", []string{f1, f2, "demo:/data/"},
+		cpOptions{out: &out, progress: true, progressOut: &progress, concurrency: 2}, fakeCpFactory(remote))
+	if err != nil {
+		t.Fatalf("runCp: %v", err)
+	}
+	if maxInFlight.Load() < 2 {
+		t.Fatalf("expected parallel uploads, max in flight = %d", maxInFlight.Load())
+	}
+	if strings.Count(out.String(), "Uploaded ") != 2 {
+		t.Fatalf("expected two upload messages, got %q", out.String())
+	}
+	gotProgress := progress.String()
+	for _, want := range []string{"Uploading file-a.bin", "Uploading file-b.bin", "ETA "} {
+		if !strings.Contains(gotProgress, want) {
+			t.Fatalf("progress output %q missing %q", gotProgress, want)
+		}
+	}
+	if len(remote.files["/data/file-a.bin"]) != progressThreshold+1 ||
+		len(remote.files["/data/file-b.bin"]) != progressThreshold+1 {
+		t.Fatalf("unexpected remote files sizes a=%d b=%d",
+			len(remote.files["/data/file-a.bin"]), len(remote.files["/data/file-b.bin"]))
+	}
+}
+
+func TestCpDownloadMultipleSourcesConcurrentWithProgress(t *testing.T) {
+	remote := newFakeRemote()
+	remote.ensureDir("/data")
+	big := bytes.Repeat([]byte("y"), progressThreshold+1)
+	remote.files["/data/a.bin"] = big
+	remote.files["/data/b.bin"] = append([]byte(nil), big...)
+
+	var inFlight, maxInFlight atomic.Int32
+	started := make(chan struct{})
+	var once sync.Once
+	remote.downloadHook = func(_ int, data []byte) []byte {
+		n := inFlight.Add(1)
+		updateMaxAtomic(&maxInFlight, n)
+		if n == 2 {
+			once.Do(func() { close(started) })
+		}
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+		}
+		inFlight.Add(-1)
+		return data
+	}
+
+	dst := t.TempDir()
+	var out, progress bytes.Buffer
+	err := runCp(context.Background(), "ns", []string{"demo:/data/a.bin", "demo:/data/b.bin", dst},
+		cpOptions{out: &out, progress: true, progressOut: &progress, concurrency: 2}, fakeCpFactory(remote))
+	if err != nil {
+		t.Fatalf("runCp: %v", err)
+	}
+	if maxInFlight.Load() < 2 {
+		t.Fatalf("expected parallel downloads, max in flight = %d", maxInFlight.Load())
+	}
+	for _, name := range []string{"a.bin", "b.bin"} {
+		info, err := os.Stat(filepath.Join(dst, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() != int64(progressThreshold+1) {
+			t.Fatalf("%s size = %d", name, info.Size())
+		}
+	}
+	gotProgress := progress.String()
+	for _, want := range []string{"Downloading a.bin", "Downloading b.bin", "ETA "} {
+		if !strings.Contains(gotProgress, want) {
+			t.Fatalf("progress output %q missing %q", gotProgress, want)
+		}
+	}
+}
+
+func TestCpRemoteToRemoteMultipleSourcesConcurrent(t *testing.T) {
+	src := newFakeRemote()
+	src.files["/data/a.txt"] = []byte("alpha")
+	src.files["/data/b.txt"] = []byte("beta")
+
+	dst := newFakeRemote()
+	var inFlight, maxInFlight atomic.Int32
+	started := make(chan struct{})
+	var once sync.Once
+	dst.uploadHook = func(data []byte) []byte {
+		n := inFlight.Add(1)
+		updateMaxAtomic(&maxInFlight, n)
+		if n == 2 {
+			once.Do(func() { close(started) })
+		}
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+		}
+		inFlight.Add(-1)
+		return data
+	}
+
+	err := runCp(context.Background(), "ns", []string{"source:/data/a.txt", "source:/data/b.txt", "dest:/backup/"},
+		cpOptions{out: &bytes.Buffer{}, concurrency: 2},
+		fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst}))
+	if err != nil {
+		t.Fatalf("runCp: %v", err)
+	}
+	if maxInFlight.Load() < 2 {
+		t.Fatalf("expected parallel copies, max in flight = %d", maxInFlight.Load())
+	}
+	if string(dst.files["/backup/a.txt"]) != "alpha" || string(dst.files["/backup/b.txt"]) != "beta" {
+		t.Fatalf("dest files = %v", dst.files)
+	}
 }
 
 func mustWrite(t *testing.T, p, content string) {
