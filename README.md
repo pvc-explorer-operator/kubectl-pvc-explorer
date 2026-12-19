@@ -246,6 +246,10 @@ kubectl pvc ls --recursive my-pvc -n my-namespace /data
 kubectl pvc ls -l my-pvc -n my-namespace /data/logs
 kubectl pvc ls -la my-pvc -n my-namespace /data/logs
 
+# Human-readable sizes (KB, MB, GB), optionally with long format
+kubectl pvc ls -h my-pvc -n my-namespace /data/logs
+kubectl pvc ls -lh my-pvc -n my-namespace /data/logs
+
 # Structured / detailed output
 kubectl pvc ls my-pvc -n my-namespace /data/logs -o wide
 kubectl pvc ls my-pvc -n my-namespace /data/logs -o json

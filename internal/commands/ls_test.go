@@ -247,3 +247,61 @@ func TestRenderFileListLongMissingMetadata(t *testing.T) {
 		t.Fatalf("long output missing file fields:\n%s", got)
 	}
 }
+
+func TestHumanSize(t *testing.T) {
+	tests := []struct {
+		n    int64
+		want string
+	}{
+		{0, "0 B"},
+		{512, "512 B"},
+		{1024, "1.0 KB"},
+		{1536, "1.5 KB"},
+		{1024 * 1024, "1.0 MB"},
+		{3 * 1024 * 1024 * 1024, "3.0 GB"},
+	}
+	for _, tt := range tests {
+		if got := humanSize(tt.n); got != tt.want {
+			t.Errorf("humanSize(%d) = %q, want %q", tt.n, got, tt.want)
+		}
+	}
+}
+
+func TestLsHumanFlagAndRender(t *testing.T) {
+	cmd := NewLsCmd(func() (*pvclient.K8sClient, error) {
+		t.Fatal("getK8s should not be called for flag check")
+		return nil, nil
+	})
+	if f := cmd.Flags().Lookup("human"); f == nil || f.Shorthand != "h" {
+		t.Fatalf("expected -h/--human flag, got %+v", f)
+	}
+	if err := cmd.ParseFlags([]string{"-lh"}); err != nil {
+		t.Fatalf("ParseFlags -lh: %v", err)
+	}
+	long, _ := cmd.Flags().GetBool("long")
+	human, _ := cmd.Flags().GetBool("human")
+	if !long || !human {
+		t.Fatalf("expected long=%v human=%v, both true", long, human)
+	}
+
+	resp := &pvclient.ListResponse{Entries: []pvclient.FileEntry{
+		{Name: "big.bin", Size: 1536, ModTime: "2026-01-02T03:04:05Z"},
+		{Name: "dir", IsDir: true},
+	}}
+	for _, longMode := range []bool{false, true} {
+		var out bytes.Buffer
+		if err := renderFileListWithOptions(&out, "/data", resp, lsRenderOptions{long: longMode, human: true}); err != nil {
+			t.Fatalf("render: %v", err)
+		}
+		got := out.String()
+		if !strings.Contains(got, "1.5 KB") {
+			t.Fatalf("long=%v output missing human size:\n%s", longMode, got)
+		}
+		if strings.Contains(got, "1536") {
+			t.Fatalf("long=%v output should not contain raw bytes:\n%s", longMode, got)
+		}
+		if !strings.Contains(got, "dir") {
+			t.Fatalf("long=%v output missing dir:\n%s", longMode, got)
+		}
+	}
+}
