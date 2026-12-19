@@ -4,7 +4,7 @@ go 1.26.2
 
 require (
 	github.com/hanwen/go-fuse/v2 v2.10.1
-	github.com/pvc-explorer-operator/pvc-explorer v0.0.0-00010101000000-000000000000
+	github.com/pvc-explorer-operator/pvc-explorer v0.0.0-20261217113258-3d71bbe9d414
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/term v0.49.0
 	k8s.io/api v0.37.4
@@ -73,5 +73,3 @@ require (
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 )
-
-replace github.com/pvc-explorer-operator/pvc-explorer => ../pvc-explorer
