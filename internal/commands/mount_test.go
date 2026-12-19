@@ -49,3 +49,42 @@ func TestMountReadwriteFlag(t *testing.T) {
 		t.Fatalf("default = %q, want false", f.DefValue)
 	}
 }
+
+func TestDetectFUSE(t *testing.T) {
+	existsIn := func(paths ...string) func(string) bool {
+		set := map[string]bool{}
+		for _, p := range paths {
+			set[p] = true
+		}
+		return func(p string) bool { return set[p] }
+	}
+
+	if err := detectFUSE("darwin", existsIn(macFUSEPath)); err != nil {
+		t.Fatalf("macFUSE not detected: %v", err)
+	}
+	if err := detectFUSE("darwin", existsIn(fuseTPath)); err != nil {
+		t.Fatalf("FUSE-T not detected: %v", err)
+	}
+	err := detectFUSE("darwin", existsIn())
+	if err == nil {
+		t.Fatal("expected error when no macOS FUSE implementation is present")
+	}
+	for _, want := range []string{"macFUSE", "FUSE-T", "no FUSE implementation found"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error missing %q: %v", want, err)
+		}
+	}
+
+	if err := detectFUSE("linux", existsIn("/usr/bin/fusermount")); err != nil {
+		t.Fatalf("fusermount not detected: %v", err)
+	}
+	if err := detectFUSE("linux", existsIn("/usr/bin/fusermount3")); err != nil {
+		t.Fatalf("fusermount3 not detected: %v", err)
+	}
+	if err := detectFUSE("linux", existsIn()); err == nil || !strings.Contains(err.Error(), "libfuse") {
+		t.Fatalf("expected libfuse error, got %v", err)
+	}
+	if err := detectFUSE("freebsd", existsIn()); err != nil {
+		t.Fatalf("unexpected error on unsupported check path: %v", err)
+	}
+}

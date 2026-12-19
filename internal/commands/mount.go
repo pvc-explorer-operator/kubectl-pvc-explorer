@@ -25,8 +25,9 @@ func NewMountCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 
 EXPERIMENTAL — this feature may change in future releases.
 
-Requires macFUSE (macOS) or libfuse (Linux).
-  macOS: https://github.com/macfuse/macfuse/wiki/Getting-Started
+Requires macFUSE or FUSE-T (macOS) or libfuse (Linux).
+  macOS macFUSE: https://github.com/macfuse/macfuse/wiki/Getting-Started
+  macOS FUSE-T:  https://www.fuse-t.org/
 
 Examples:
   kubectl pvc mount demo-data /mnt/pvc -n demo
@@ -131,19 +132,31 @@ func mountReadOnly(e *pvcv1.PVCExplorer, forceRW bool) (bool, error) {
 	return false, nil
 }
 
+var (
+	macFUSEPath    = "/Library/Filesystems/macfuse.fs"
+	fuseTPath      = "/Library/Filesystems/fuse-t.fs"
+	linuxFUSEPaths = []string{"/usr/bin/fusermount", "/usr/bin/fusermount3"}
+)
+
 func checkFUSE() error {
-	switch runtime.GOOS {
+	return detectFUSE(runtime.GOOS, func(p string) bool {
+		_, err := os.Stat(p)
+		return err == nil
+	})
+}
+
+func detectFUSE(goos string, exists func(string) bool) error {
+	switch goos {
 	case "darwin":
-		if _, err := os.Stat("/Library/Filesystems/macfuse.fs"); err == nil {
+		if exists(macFUSEPath) || exists(fuseTPath) {
 			return nil
 		}
-		return fmt.Errorf("macFUSE not found — install it from https://github.com/macfuse/macfuse/wiki/Getting-Started")
+		return fmt.Errorf("no FUSE implementation found — install macFUSE (https://github.com/macfuse/macfuse/wiki/Getting-Started) or FUSE-T (https://www.fuse-t.org/)")
 	case "linux":
-		if _, err := os.Stat("/usr/bin/fusermount"); err == nil {
-			return nil
-		}
-		if _, err := os.Stat("/usr/bin/fusermount3"); err == nil {
-			return nil
+		for _, p := range linuxFUSEPaths {
+			if exists(p) {
+				return nil
+			}
 		}
 		return fmt.Errorf("libfuse not found — install it with your package manager (apt: fuse3, yum: fuse3)")
 	}

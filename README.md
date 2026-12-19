@@ -8,7 +8,7 @@ Uses your kubeconfig for authentication — no extra login required.
 
 - Go 1.26+
 - kubectl with a valid kubeconfig pointing to a cluster with PVC Explorer installed
-- On macOS: [macFUSE](https://github.com/macfuse/macfuse/wiki/Getting-Started) (only for `mount`)
+- On macOS: [macFUSE](https://github.com/macfuse/macfuse/wiki/Getting-Started) or [FUSE-T](https://www.fuse-t.org/) (only for `mount`)
 
 ## Installation
 
