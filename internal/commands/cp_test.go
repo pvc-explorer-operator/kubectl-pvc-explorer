@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -16,11 +17,13 @@ import (
 )
 
 type fakeRemote struct {
-	files   map[string][]byte
-	dirs    map[string]bool
-	uploads []string
-	mkdirs  []string
-	closes  int
+	files       map[string][]byte
+	dirs        map[string]bool
+	uploads     []string
+	mkdirs      []string
+	closes      int
+	streamReads int
+	failUpload  error
 }
 
 func newFakeRemote() *fakeRemote {
@@ -45,17 +48,37 @@ func (f *fakeRemote) ensureDir(p string) {
 	}
 }
 
-func (f *fakeRemote) UploadFile(_ context.Context, dir, localPath string) error {
-	data, err := os.ReadFile(localPath)
+func (f *fakeRemote) UploadStream(_ context.Context, dir, filename string, r io.Reader) error {
+	if f.failUpload != nil {
+		return f.failUpload
+	}
+	data, err := io.ReadAll(r)
 	if err != nil {
 		return err
 	}
-	name := filepath.Base(localPath)
-	target := path.Join(cleanRemote(dir), name)
+	target := path.Join(cleanRemote(dir), filename)
 	f.ensureDir(path.Dir(target))
 	f.files[target] = data
-	f.uploads = append(f.uploads, dir+"|"+name)
+	f.uploads = append(f.uploads, dir+"|"+filename)
 	return nil
+}
+
+func (f *fakeRemote) UploadFile(ctx context.Context, dir, localPath string) error {
+	file, err := os.Open(localPath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return f.UploadStream(ctx, dir, filepath.Base(localPath), file)
+}
+
+func (f *fakeRemote) DownloadStream(_ context.Context, p string) (io.ReadCloser, string, error) {
+	data, disp, err := f.DownloadFile(context.Background(), p)
+	if err != nil {
+		return nil, "", err
+	}
+	f.streamReads++
+	return io.NopCloser(bytes.NewReader(data)), disp, nil
 }
 
 func (f *fakeRemote) DownloadFile(_ context.Context, p string) ([]byte, string, error) {
@@ -315,6 +338,148 @@ func TestExtractZipRejectsTraversal(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(dst), "escape.txt")); !os.IsNotExist(err) {
 		t.Fatalf("archive escaped destination: %v", err)
+	}
+}
+
+func fakeNamedCpFactory(remotes map[string]*fakeRemote) cpAgentFactory {
+	return func(_ context.Context, _, name string) (cpAgent, error) {
+		r, ok := remotes[name]
+		if !ok {
+			return nil, fmt.Errorf("explorer %q is not running", name)
+		}
+		return r, nil
+	}
+}
+
+func TestCpRemoteToRemoteExactPath(t *testing.T) {
+	src := newFakeRemote()
+	src.ensureDir("/data")
+	src.files["/data/a.txt"] = []byte("payload")
+	dst := newFakeRemote()
+
+	var out bytes.Buffer
+	err := runCp(context.Background(), "ns", []string{"source:/data/a.txt", "dest:/backup/renamed.txt"},
+		cpOptions{out: &out}, fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst}))
+	if err != nil {
+		t.Fatalf("runCp: %v", err)
+	}
+	if got := string(dst.files["/backup/renamed.txt"]); got != "payload" {
+		t.Fatalf("dest file = %q, want payload; files=%v", got, dst.files)
+	}
+	if src.streamReads != 1 {
+		t.Fatalf("expected streaming read, got %d", src.streamReads)
+	}
+	if src.closes != 1 || dst.closes != 1 {
+		t.Fatalf("closes src=%d dst=%d", src.closes, dst.closes)
+	}
+	if !strings.Contains(out.String(), "Copied source:/data/a.txt -> dest:/backup/renamed.txt (7 bytes)") {
+		t.Fatalf("unexpected output: %q", out.String())
+	}
+}
+
+func TestCpRemoteToRemoteDestinationDirectory(t *testing.T) {
+	cases := []struct {
+		name    string
+		dstPath string
+		prep    func(*fakeRemote)
+	}{
+		{"trailing slash", "/backup/", func(*fakeRemote) {}},
+		{"existing directory", "/backup", func(r *fakeRemote) { r.ensureDir("/backup") }},
+		{"root", "/", func(*fakeRemote) {}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := newFakeRemote()
+			src.files["/data/a.txt"] = []byte("payload")
+			dst := newFakeRemote()
+			tc.prep(dst)
+
+			err := runCp(context.Background(), "ns", []string{"source:/data/a.txt", "dest:" + tc.dstPath},
+				cpOptions{out: &bytes.Buffer{}}, fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst}))
+			if err != nil {
+				t.Fatalf("runCp: %v", err)
+			}
+			if got := string(dst.files["/backup/a.txt"]); tc.dstPath != "/" && got != "payload" {
+				t.Fatalf("dest file = %q, want payload; files=%v", got, dst.files)
+			}
+			if tc.dstPath == "/" && string(dst.files["/a.txt"]) != "payload" {
+				t.Fatalf("root dest files=%v", dst.files)
+			}
+		})
+	}
+}
+
+func TestCpRemoteToRemoteDirectoryRejected(t *testing.T) {
+	src := newFakeRemote()
+	src.ensureDir("/data/logs")
+	dst := newFakeRemote()
+	err := runCp(context.Background(), "ns", []string{"source:/data/logs", "dest:/backup/"},
+		cpOptions{out: &bytes.Buffer{}}, fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst}))
+	if err == nil || !strings.Contains(err.Error(), "is a directory") {
+		t.Fatalf("expected directory error, got %v", err)
+	}
+	if len(dst.files) != 0 || len(dst.uploads) != 0 {
+		t.Fatalf("destination modified: files=%v uploads=%v", dst.files, dst.uploads)
+	}
+	if src.closes != 1 || dst.closes != 1 {
+		t.Fatalf("closes src=%d dst=%d", src.closes, dst.closes)
+	}
+}
+
+func TestCpRemoteToRemoteUnreachable(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"source", []string{"missing:/data/a.txt", "dest:/backup/"}, "source missing"},
+		{"destination", []string{"source:/data/a.txt", "missing:/backup/"}, "destination missing"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := newFakeRemote()
+			src.files["/data/a.txt"] = []byte("payload")
+			err := runCp(context.Background(), "ns", tc.args,
+				cpOptions{out: &bytes.Buffer{}}, fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": newFakeRemote()}))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestCpRemoteToRemoteDownloadError(t *testing.T) {
+	src := newFakeRemote()
+	dst := newFakeRemote()
+	err := runCp(context.Background(), "ns", []string{"source:/data/missing.txt", "dest:/backup/"},
+		cpOptions{out: &bytes.Buffer{}}, fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst}))
+	if err == nil || !strings.Contains(err.Error(), "download from source") {
+		t.Fatalf("expected download error, got %v", err)
+	}
+	if src.closes != 1 || dst.closes != 1 {
+		t.Fatalf("closes src=%d dst=%d", src.closes, dst.closes)
+	}
+}
+
+func TestCpRemoteToRemoteUploadError(t *testing.T) {
+	src := newFakeRemote()
+	src.files["/data/a.txt"] = []byte("payload")
+	dst := newFakeRemote()
+	dst.failUpload = fmt.Errorf("disk full")
+	err := runCp(context.Background(), "ns", []string{"source:/data/a.txt", "dest:/backup/"},
+		cpOptions{out: &bytes.Buffer{}}, fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst}))
+	if err == nil || !strings.Contains(err.Error(), "upload to destination") || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("expected upload error, got %v", err)
+	}
+}
+
+func TestCpRemoteToRemoteMultipleSourcesRejected(t *testing.T) {
+	src := newFakeRemote()
+	dst := newFakeRemote()
+	err := runCp(context.Background(), "ns", []string{"source:/a", "source:/b", "dest:/backup/"},
+		cpOptions{out: &bytes.Buffer{}}, fakeNamedCpFactory(map[string]*fakeRemote{"source": src, "dest": dst}))
+	if err == nil || !strings.Contains(err.Error(), "single source") {
+		t.Fatalf("expected single source error, got %v", err)
 	}
 }
 

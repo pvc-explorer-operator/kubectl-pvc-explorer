@@ -17,7 +17,9 @@ import (
 
 type cpAgent interface {
 	UploadFile(ctx context.Context, dir, localPath string) error
+	UploadStream(ctx context.Context, dir, filename string, r io.Reader) error
 	DownloadFile(ctx context.Context, p string) ([]byte, string, error)
+	DownloadStream(ctx context.Context, p string) (io.ReadCloser, string, error)
 	ListFiles(ctx context.Context, p string) (*client.ListResponse, error)
 	Mkdir(ctx context.Context, p string) error
 	Close()
@@ -45,6 +47,7 @@ Examples:
   kubectl pvc cp ./local-file.txt production-data:/data/
   kubectl pvc cp -r ./logs production-data:/data/
   kubectl pvc cp -r production-data:/data/logs ./logs
+  kubectl pvc cp production-data:/data/file.txt backup-data:/backup/
   kubectl pvc cp config/samples/* demo-cache -n demo`,
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -100,11 +103,86 @@ func runCp(ctx context.Context, ns string, args []string, opts cpOptions, factor
 	}
 	if remoteSources == len(sources) {
 		if isRemote(dst) {
-			return fmt.Errorf("remote-to-remote copy is not supported")
+			if len(sources) != 1 {
+				return fmt.Errorf("remote-to-remote copy supports a single source")
+			}
+			return copyRemoteToRemote(ctx, ns, sources[0], dst, opts, factory)
 		}
 		return multiDownload(ctx, ns, sources, dst, opts, factory)
 	}
 	return multiUpload(ctx, ns, sources, dst, opts, factory)
+}
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+func cleanRemotePath(p string) string {
+	return path.Clean("/" + p)
+}
+
+func copyRemoteToRemote(ctx context.Context, ns, src, dst string, opts cpOptions, factory cpAgentFactory) error {
+	srcName, srcPath := parseRemote(src)
+	dstName, dstPath := parseRemote(dst)
+	if srcName == "" || dstName == "" {
+		return fmt.Errorf("remote paths must be formatted as <name>:<path>")
+	}
+	cleanSrc := cleanRemotePath(srcPath)
+	cleanDst := cleanRemotePath(dstPath)
+
+	srcAC, err := factory(ctx, ns, srcName)
+	if err != nil {
+		return fmt.Errorf("source %s: %w", srcName, err)
+	}
+	defer srcAC.Close()
+
+	dstAC, err := factory(ctx, ns, dstName)
+	if err != nil {
+		return fmt.Errorf("destination %s: %w", dstName, err)
+	}
+	defer dstAC.Close()
+
+	srcIsDir, err := remoteIsDir(ctx, srcAC, cleanSrc)
+	if err != nil {
+		return fmt.Errorf("source %s:%s: %w", srcName, srcPath, err)
+	}
+	if srcIsDir {
+		return fmt.Errorf("source %s:%s is a directory (remote-to-remote directory copy is not supported)", srcName, srcPath)
+	}
+
+	dir := cleanDst
+	filename := path.Base(cleanSrc)
+	if !strings.HasSuffix(dstPath, "/") && cleanDst != "/" {
+		dstIsDir, err := remoteIsDir(ctx, dstAC, cleanDst)
+		if err != nil {
+			return fmt.Errorf("destination %s:%s: %w", dstName, dstPath, err)
+		}
+		if !dstIsDir {
+			dir = path.Dir(cleanDst)
+			filename = path.Base(cleanDst)
+		}
+	}
+
+	rc, _, err := srcAC.DownloadStream(ctx, cleanSrc)
+	if err != nil {
+		return fmt.Errorf("download from source %s:%s: %w", srcName, srcPath, err)
+	}
+	defer rc.Close()
+
+	counter := &countingReader{r: rc}
+	if err := dstAC.UploadStream(ctx, dir, filename, counter); err != nil {
+		return fmt.Errorf("upload to destination %s:%s: %w", dstName, dstPath, err)
+	}
+	target := path.Join(dir, filename)
+	fmt.Fprintf(opts.out, "Copied %s:%s -> %s:%s (%d bytes)\n", srcName, cleanSrc, dstName, target, counter.n)
+	return nil
 }
 
 func isRemote(s string) bool {

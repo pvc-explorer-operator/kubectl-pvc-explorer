@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -314,35 +315,73 @@ func (c *AgentClient) DownloadFile(ctx context.Context, p string) ([]byte, strin
 	return body, disp, err
 }
 
+// DownloadStream opens a streaming download for a remote file or directory.
+// The caller must close the returned reader.
+func (c *AgentClient) DownloadStream(ctx context.Context, p string) (io.ReadCloser, string, error) {
+	resp, err := c.doRequest(ctx, http.MethodGet, "/api/download?path="+url.QueryEscape(p), nil, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return nil, "", fmt.Errorf("download: %s %s", resp.Status, string(b))
+	}
+	return resp.Body, resp.Header.Get("Content-Disposition"), nil
+}
+
+// UploadStream streams r as a file named filename into dir on the agent.
+func (c *AgentClient) UploadStream(ctx context.Context, dir, filename string, r io.Reader) error {
+	if filename == "" {
+		return fmt.Errorf("upload filename is required")
+	}
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+	writeErrCh := make(chan error, 1)
+	go func() {
+		fw, err := mw.CreateFormFile("file", filename)
+		if err == nil {
+			_, err = io.Copy(fw, r)
+		}
+		if cerr := mw.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			_ = pw.CloseWithError(err)
+		} else {
+			_ = pw.Close()
+		}
+		writeErrCh <- err
+	}()
+
+	resp, err := c.doRequest(ctx, http.MethodPost, "/api/upload?path="+url.QueryEscape(dir),
+		map[string]string{"Content-Type": mw.FormDataContentType()}, pr)
+	if err != nil {
+		_ = pr.CloseWithError(err)
+		<-writeErrCh
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		_ = pr.CloseWithError(fmt.Errorf("upload failed"))
+		<-writeErrCh
+		return fmt.Errorf("upload: %s %s", resp.Status, string(b))
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if werr := <-writeErrCh; werr != nil {
+		return fmt.Errorf("upload: %w", werr)
+	}
+	return nil
+}
+
 func (c *AgentClient) UploadFile(ctx context.Context, dir, localPath string) error {
 	f, err := os.Open(localPath)
 	if err != nil {
 		return fmt.Errorf("open local file: %w", err)
 	}
 	defer f.Close()
-
-	var buf bytes.Buffer
-	w := multipart.NewWriter(&buf)
-	fw, err := w.CreateFormFile("file", f.Name())
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(fw, f); err != nil {
-		return err
-	}
-	w.Close()
-
-	resp, err := c.doRequest(ctx, http.MethodPost, "/api/upload?path="+url.QueryEscape(dir),
-		map[string]string{"Content-Type": w.FormDataContentType()}, &buf)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		b, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("upload: %s %s", resp.Status, string(b))
-	}
-	return nil
+	return c.UploadStream(ctx, dir, filepath.Base(localPath), f)
 }
 
 func (c *AgentClient) WriteFile(ctx context.Context, p string, data []byte) error {

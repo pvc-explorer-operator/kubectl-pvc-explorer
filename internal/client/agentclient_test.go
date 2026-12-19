@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -501,5 +502,136 @@ func TestChownRejectsInvalidInput(t *testing.T) {
 		if err := ac.Chown(context.Background(), "/data/file", tc[0], tc[1]); err == nil {
 			t.Fatalf("expected invalid ownership %v to be rejected", tc)
 		}
+	}
+}
+
+func TestDownloadStream(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/download" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if got := r.URL.Query().Get("path"); got != "/data/file.txt" {
+			t.Errorf("unexpected path query: %q", got)
+		}
+		w.Header().Set("Content-Disposition", `attachment; filename="file.txt"`)
+		_, _ = w.Write([]byte("streamed content"))
+	}))
+	defer srv.Close()
+
+	ac := testAgentClient(t, srv.URL)
+	rc, disp, err := ac.DownloadStream(context.Background(), "/data/file.txt")
+	if err != nil {
+		t.Fatalf("DownloadStream: %v", err)
+	}
+	defer rc.Close()
+	body, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatalf("read stream: %v", err)
+	}
+	if string(body) != "streamed content" {
+		t.Fatalf("body = %q", body)
+	}
+	if !strings.Contains(disp, "file.txt") {
+		t.Fatalf("disposition = %q", disp)
+	}
+}
+
+func TestDownloadStreamError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"not found"}`))
+	}))
+	defer srv.Close()
+
+	ac := testAgentClient(t, srv.URL)
+	if _, _, err := ac.DownloadStream(context.Background(), "/data/missing"); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("expected not found error, got %v", err)
+	}
+}
+
+func TestUploadStream(t *testing.T) {
+	type received struct {
+		path     string
+		filename string
+		formName string
+		content  string
+		err      error
+	}
+	gotCh := make(chan received, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got received
+		got.path = r.URL.Query().Get("path")
+		if r.URL.Path != "/api/upload" {
+			got.err = io.ErrUnexpectedEOF
+		}
+		mr, err := r.MultipartReader()
+		if err != nil {
+			got.err = err
+			gotCh <- got
+			http.Error(w, `{"error":"bad upload"}`, http.StatusBadRequest)
+			return
+		}
+		part, err := mr.NextPart()
+		if err != nil {
+			got.err = err
+			gotCh <- got
+			http.Error(w, `{"error":"bad upload"}`, http.StatusBadRequest)
+			return
+		}
+		got.formName = part.FormName()
+		got.filename = part.FileName()
+		data, err := io.ReadAll(part)
+		if err != nil {
+			got.err = err
+		}
+		got.content = string(data)
+		gotCh <- got
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"uploaded":"/data/file.txt"}`))
+	}))
+	defer srv.Close()
+
+	ac := testAgentClient(t, srv.URL)
+	if err := ac.UploadStream(context.Background(), "/data", "file.txt", strings.NewReader("hello streaming")); err != nil {
+		t.Fatalf("UploadStream: %v", err)
+	}
+	got := <-gotCh
+	if got.err != nil {
+		t.Fatalf("server error: %v", got.err)
+	}
+	if got.path != "/data" || got.filename != "file.txt" || got.formName != "file" || got.content != "hello streaming" {
+		t.Fatalf("unexpected upload: %+v", got)
+	}
+}
+
+func TestUploadStreamErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"upload failed"}`))
+	}))
+	defer srv.Close()
+
+	ac := testAgentClient(t, srv.URL)
+	err := ac.UploadStream(context.Background(), "/data", "file.txt", strings.NewReader("hello"))
+	if err == nil || !strings.Contains(err.Error(), "upload failed") {
+		t.Fatalf("expected upload error, got %v", err)
+	}
+	if err := ac.UploadStream(context.Background(), "/data", "", strings.NewReader("hello")); err == nil {
+		t.Fatal("expected filename validation error")
+	}
+}
+
+func TestUploadStreamServerRejectsBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"bad upload"}`))
+	}))
+	defer srv.Close()
+
+	ac := testAgentClient(t, srv.URL)
+	// A large body should not deadlock if the server replies without reading it.
+	err := ac.UploadStream(context.Background(), "/data", "file.txt", strings.NewReader(strings.Repeat("x", 1<<20)))
+	if err == nil || !strings.Contains(err.Error(), "bad upload") {
+		t.Fatalf("expected bad upload error, got %v", err)
 	}
 }
