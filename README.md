@@ -259,8 +259,10 @@ kubectl pvc ls my-pvc -n my-namespace /data/logs -o wide
 kubectl pvc ls my-pvc -n my-namespace /data/logs -o json
 kubectl pvc ls my-pvc -n my-namespace /data/logs -o yaml
 
-# Display file contents
+# Display file contents (one or multiple files concatenated in order)
 kubectl pvc cat my-pvc -n my-namespace /data/config.yaml
+kubectl pvc cat my-pvc -n my-namespace /data/header.txt /data/body.txt
+# Missing/unreadable files report errors without blocking remaining files
 
 # Display the first or last 10 lines of a file
 kubectl pvc head my-pvc -n my-namespace /data/logs/app.log
