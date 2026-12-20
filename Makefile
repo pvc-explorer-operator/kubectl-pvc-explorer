@@ -1,8 +1,9 @@
 BINARY = kubectl-pvc
 GO ?= go
+LINTER ?= golangci-lint
 GOPATH ?= $(shell $(GO) env GOPATH)
 
-.PHONY: build install install-homebrew test test-integration clean
+.PHONY: build install install-homebrew test test-integration lint-fix clean
 
 build:
 	$(GO) build -o bin/$(BINARY) .
@@ -18,6 +19,9 @@ test:
 
 test-integration:
 	$(GO) test -tags integration ./internal/commands -run Integration -v
+
+lint-fix:
+	$(LINTER) run --fix ./...
 
 clean:
 	rm -rf bin/
