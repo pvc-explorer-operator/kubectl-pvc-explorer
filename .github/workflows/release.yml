@@ -10,7 +10,16 @@ permissions:
   id-token: write
 
 jobs:
+  approval:
+    name: approval
+    runs-on: ubuntu-latest
+    environment: ci-approval
+    steps:
+      - name: Approval granted
+        run: echo "Release approved by a required reviewer."
+
   release:
+    needs: approval
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
