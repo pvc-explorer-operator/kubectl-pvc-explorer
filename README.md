@@ -36,6 +36,23 @@ docker run --rm \
 Mount local directories when transferring files with `cp`. The container runs
 as a non-root user and includes CA certificates for HTTPS connections.
 
+### Linux packages (DEB / RPM)
+
+`.deb` and `.rpm` packages for Linux (`amd64` and `arm64`) are built by
+GoReleaser and attached to each [GitHub release](https://github.com/pvc-explorer-operator/kubectl-pvc-explorer/releases).
+Download the package for your architecture and install it:
+
+```bash
+# Debian / Ubuntu
+sudo apt install ./kubectl-pvc-explorer_<version>_linux_amd64.deb
+
+# Fedora / RHEL
+sudo dnf install ./kubectl-pvc-explorer_<version>_linux_amd64.rpm
+```
+
+The package installs `kubectl-pvc` into `/usr/bin`, so `kubectl pvc` is
+available immediately.
+
 ### Manual (from source)
 
 ```bash
