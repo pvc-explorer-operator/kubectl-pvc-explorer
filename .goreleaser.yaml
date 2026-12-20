@@ -55,6 +55,30 @@ dockers_v2:
       org.opencontainers.image.revision: "{{ .FullCommit }}"
       org.opencontainers.image.licenses: Apache-2.0
 
+nfpms:
+  - id: kubectl-pvc-explorer
+    ids:
+      - kubectl-pvc-explorer
+    package_name: kubectl-pvc-explorer
+    vendor: PVC Explorer Operator
+    homepage: https://github.com/pvc-explorer-operator/kubectl-pvc-explorer
+    maintainer: Ricardo Leal <ricardo.martins-leal@siemens.com>
+    description: |-
+      A kubectl plugin to browse and manage PersistentVolumeClaim contents
+      via the PVC Explorer operator.
+    license: Apache-2.0
+    formats:
+      - deb
+      - rpm
+    bindir: /usr/bin
+    section: utils
+    priority: optional
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/kubectl-pvc-explorer/LICENSE
+      - src: README.md
+        dst: /usr/share/doc/kubectl-pvc-explorer/README.md
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256
