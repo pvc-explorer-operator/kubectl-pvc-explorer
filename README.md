@@ -12,7 +12,15 @@ Uses your kubeconfig for authentication — no extra login required.
 
 ## Installation
 
-### Manual (only option — no releases yet)
+### Homebrew
+
+```bash
+brew install pvc-explorer-operator/tap/kubectl-pvc
+```
+
+The cask is published to [pvc-explorer-operator/homebrew-tap](https://github.com/pvc-explorer-operator/homebrew-tap) by GoReleaser on each release.
+
+### Manual (from source)
 
 ```bash
 make install
