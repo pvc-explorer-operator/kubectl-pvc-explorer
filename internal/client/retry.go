@@ -47,8 +47,7 @@ func isRetryableError(err error) bool {
 		apierrors.IsServiceUnavailable(err) {
 		return true
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) {
+	if _, ok := errors.AsType[net.Error](err); ok {
 		return true
 	}
 	if errors.Is(err, io.EOF) ||

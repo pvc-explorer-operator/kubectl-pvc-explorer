@@ -176,30 +176,30 @@ func renderScopeInfo(w io.Writer, scope *pvcv1.PVCExplorerScope, explorers []cli
 	}
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "NAME:\t%s\n", scope.Name)
+	_, _ = fmt.Fprintf(tw, "NAME:\t%s\n", scope.Name)
 	if scope.Spec.DeletionPolicy != "" {
-		fmt.Fprintf(tw, "DELETION POLICY:\t%s\n", scope.Spec.DeletionPolicy)
+		_, _ = fmt.Fprintf(tw, "DELETION POLICY:\t%s\n", scope.Spec.DeletionPolicy)
 	}
-	fmt.Fprintln(tw, "SPEC:")
-	fmt.Fprintln(tw, "  Namespaces:")
-	fmt.Fprintf(tw, "    Names:\t%s\n", joinOrDash(scope.Spec.Namespaces.Names))
-	fmt.Fprintf(tw, "    LabelSelector:\t%s\n", formatLabelSelector(scope.Spec.Namespaces.LabelSelector))
-	fmt.Fprintln(tw, "  Discovery:")
-	fmt.Fprintf(tw, "    Mode:\t%s\n", scope.Spec.Discovery.Mode)
-	fmt.Fprintf(tw, "    PVCNames:\t%s\n", joinOrDash(scope.Spec.Discovery.PVCNames))
-	fmt.Fprintf(tw, "    ExcludePVCs:\t%s\n", joinOrDash(scope.Spec.Discovery.ExcludePVCs))
-	fmt.Fprintln(tw, "  Defaults:")
-	fmt.Fprintf(tw, "    Mode:\t%s\n", scope.Spec.Defaults.Mode)
-	fmt.Fprintf(tw, "    Image:\t%s\n", dashIfEmpty(scope.Spec.Defaults.Image))
-	fmt.Fprintf(tw, "    ForceRW:\t%v\n", scope.Spec.Defaults.ForceRW)
-	fmt.Fprintf(tw, "    IdleTimeout:\t%s\n", dashIfEmpty(scope.Spec.Defaults.Scaling.IdleTimeout))
-	fmt.Fprintf(tw, "    StartupTimeout:\t%s\n", dashIfEmpty(scope.Spec.Defaults.Scaling.StartupTimeout))
-	fmt.Fprintf(tw, "    AllowNodeAffinity:\t%v\n", scope.Spec.Defaults.MountStrategy.AllowNodeAffinity)
-	fmt.Fprintf(tw, "    FallbackOnConflict:\t%s\n", scope.Spec.Defaults.MountStrategy.FallbackOnConflict)
-	fmt.Fprintln(tw, "STATUS:")
-	fmt.Fprintf(tw, "  NamespaceCount:\t%d\n", scope.Status.NamespaceCount)
-	fmt.Fprintf(tw, "  ExplorerCount:\t%d\n", scope.Status.ExplorerCount)
-	fmt.Fprintf(tw, "  ObservedGeneration:\t%d\n", scope.Status.ObservedGeneration)
+	_, _ = fmt.Fprintln(tw, "SPEC:")
+	_, _ = fmt.Fprintln(tw, "  Namespaces:")
+	_, _ = fmt.Fprintf(tw, "    Names:\t%s\n", joinOrDash(scope.Spec.Namespaces.Names))
+	_, _ = fmt.Fprintf(tw, "    LabelSelector:\t%s\n", formatLabelSelector(scope.Spec.Namespaces.LabelSelector))
+	_, _ = fmt.Fprintln(tw, "  Discovery:")
+	_, _ = fmt.Fprintf(tw, "    Mode:\t%s\n", scope.Spec.Discovery.Mode)
+	_, _ = fmt.Fprintf(tw, "    PVCNames:\t%s\n", joinOrDash(scope.Spec.Discovery.PVCNames))
+	_, _ = fmt.Fprintf(tw, "    ExcludePVCs:\t%s\n", joinOrDash(scope.Spec.Discovery.ExcludePVCs))
+	_, _ = fmt.Fprintln(tw, "  Defaults:")
+	_, _ = fmt.Fprintf(tw, "    Mode:\t%s\n", scope.Spec.Defaults.Mode)
+	_, _ = fmt.Fprintf(tw, "    Image:\t%s\n", dashIfEmpty(scope.Spec.Defaults.Image))
+	_, _ = fmt.Fprintf(tw, "    ForceRW:\t%v\n", scope.Spec.Defaults.ForceRW)
+	_, _ = fmt.Fprintf(tw, "    IdleTimeout:\t%s\n", dashIfEmpty(scope.Spec.Defaults.Scaling.IdleTimeout))
+	_, _ = fmt.Fprintf(tw, "    StartupTimeout:\t%s\n", dashIfEmpty(scope.Spec.Defaults.Scaling.StartupTimeout))
+	_, _ = fmt.Fprintf(tw, "    AllowNodeAffinity:\t%v\n", scope.Spec.Defaults.MountStrategy.AllowNodeAffinity)
+	_, _ = fmt.Fprintf(tw, "    FallbackOnConflict:\t%s\n", scope.Spec.Defaults.MountStrategy.FallbackOnConflict)
+	_, _ = fmt.Fprintln(tw, "STATUS:")
+	_, _ = fmt.Fprintf(tw, "  NamespaceCount:\t%d\n", scope.Status.NamespaceCount)
+	_, _ = fmt.Fprintf(tw, "  ExplorerCount:\t%d\n", scope.Status.ExplorerCount)
+	_, _ = fmt.Fprintf(tw, "  ObservedGeneration:\t%d\n", scope.Status.ObservedGeneration)
 	if err := tw.Flush(); err != nil {
 		return err
 	}
@@ -221,16 +221,16 @@ func renderScopeExplorers(w io.Writer, summaries []client.ExplorerSummary, forma
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
 	if format == outputWide {
-		fmt.Fprintln(tw, "NAME\tNAMESPACE\tPVC\tMODE\tPHASE\tREADONLY\tAGENT ENDPOINT")
+		_, _ = fmt.Fprintln(tw, "NAME\tNAMESPACE\tPVC\tMODE\tPHASE\tREADONLY\tAGENT ENDPOINT")
 		for _, s := range summaries {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%v\t%s\n",
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%v\t%s\n",
 				s.Name, s.Namespace, s.PVCName, s.Mode, s.Phase, s.ReadOnly, s.AgentEndpoint)
 		}
 		return tw.Flush()
 	}
-	fmt.Fprintln(tw, "NAME\tNAMESPACE\tPVC\tPHASE\tREADONLY")
+	_, _ = fmt.Fprintln(tw, "NAME\tNAMESPACE\tPVC\tPHASE\tREADONLY")
 	for _, s := range summaries {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%v\n", s.Name, s.Namespace, s.PVCName, s.Phase, s.ReadOnly)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%v\n", s.Name, s.Namespace, s.PVCName, s.Phase, s.ReadOnly)
 	}
 	return tw.Flush()
 }
@@ -278,15 +278,15 @@ func renderScopeList(w interface{ Write([]byte) (int, error) }, summaries []clie
 
 	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
 	if format == outputWide {
-		fmt.Fprintln(tw, "NAME\tNAMESPACES\tEXPLORERS\tDELETION POLICY\tDISCOVERY")
+		_, _ = fmt.Fprintln(tw, "NAME\tNAMESPACES\tEXPLORERS\tDELETION POLICY\tDISCOVERY")
 		for _, s := range summaries {
-			fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\n",
+			_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\n",
 				s.Name, s.NamespaceCount, s.ExplorerCount, s.DeletionPolicy, s.DiscoveryMode)
 		}
 	} else {
-		fmt.Fprintln(tw, "NAME\tNAMESPACES\tEXPLORERS")
+		_, _ = fmt.Fprintln(tw, "NAME\tNAMESPACES\tEXPLORERS")
 		for _, s := range summaries {
-			fmt.Fprintf(tw, "%s\t%d\t%d\n", s.Name, s.NamespaceCount, s.ExplorerCount)
+			_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\n", s.Name, s.NamespaceCount, s.ExplorerCount)
 		}
 	}
 	return tw.Flush()

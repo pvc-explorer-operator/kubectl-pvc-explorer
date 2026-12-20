@@ -24,7 +24,7 @@ func testFileListResponse() *pvclient.ListResponse {
 
 func TestRenderFileListDefault(t *testing.T) {
 	var out bytes.Buffer
-	if err := renderFileList(&out, "/data", testFileListResponse(), outputDefault); err != nil {
+	if err := renderFileListWithOptions(&out, "/data", testFileListResponse(), lsRenderOptions{format: outputDefault}); err != nil {
 		t.Fatalf("render: %v", err)
 	}
 	got := out.String()
@@ -38,7 +38,7 @@ func TestRenderFileListDefault(t *testing.T) {
 
 func TestRenderFileListWide(t *testing.T) {
 	var out bytes.Buffer
-	if err := renderFileList(&out, "/data", testFileListResponse(), outputWide); err != nil {
+	if err := renderFileListWithOptions(&out, "/data", testFileListResponse(), lsRenderOptions{format: outputWide}); err != nil {
 		t.Fatalf("render: %v", err)
 	}
 	got := out.String()
@@ -51,7 +51,7 @@ func TestRenderFileListWide(t *testing.T) {
 
 func TestRenderFileListJSON(t *testing.T) {
 	var out bytes.Buffer
-	if err := renderFileList(&out, "/data", testFileListResponse(), outputJSON); err != nil {
+	if err := renderFileListWithOptions(&out, "/data", testFileListResponse(), lsRenderOptions{format: outputJSON}); err != nil {
 		t.Fatalf("render: %v", err)
 	}
 	var got pvclient.ListResponse
@@ -65,7 +65,7 @@ func TestRenderFileListJSON(t *testing.T) {
 
 func TestRenderFileListYAML(t *testing.T) {
 	var out bytes.Buffer
-	if err := renderFileList(&out, "/data", testFileListResponse(), outputYAML); err != nil {
+	if err := renderFileListWithOptions(&out, "/data", testFileListResponse(), lsRenderOptions{format: outputYAML}); err != nil {
 		t.Fatalf("render: %v", err)
 	}
 	var got pvclient.ListResponse
@@ -93,7 +93,6 @@ func TestLsOutputInvalid(t *testing.T) {
 
 type fakeLister struct {
 	files map[string][]pvclient.FileEntry
-	dirs  map[string]bool
 	calls []string
 }
 
@@ -137,7 +136,7 @@ func TestListFilesRecursive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listFilesRecursive: %v", err)
 	}
-	var names []string
+	names := make([]string, 0, len(resp.Entries))
 	for _, e := range resp.Entries {
 		names = append(names, e.Name)
 	}
@@ -150,7 +149,7 @@ func TestListFilesRecursive(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := renderFileList(&out, "/data", resp, outputDefault); err != nil {
+	if err := renderFileListWithOptions(&out, "/data", resp, lsRenderOptions{format: outputDefault}); err != nil {
 		t.Fatalf("render: %v", err)
 	}
 	got := out.String()
@@ -365,25 +364,25 @@ func TestRenderFileListSort(t *testing.T) {
 	// Default sort is by name.
 	got := names(outputDefault, "")
 	idxA, idxB, idxC := strings.Index(got, "a.txt"), strings.Index(got, "b.txt"), strings.Index(got, "c.txt")
-	if !(idxA < idxB && idxB < idxC) {
+	if idxA >= idxB || idxB >= idxC {
 		t.Fatalf("name sort order wrong:\n%s", got)
 	}
 
 	got = names(outputDefault, "size")
 	idxC, idxD, idxB, idxA := strings.Index(got, "c.txt"), strings.Index(got, "d.txt"), strings.Index(got, "b.txt"), strings.Index(got, "a.txt")
-	if !(idxC < idxD && idxD < idxB && idxB < idxA) {
+	if idxC >= idxD || idxD >= idxB || idxB >= idxA {
 		t.Fatalf("size sort order wrong:\n%s", got)
 	}
 
 	got = names(outputDefault, "time")
 	idxA, idxC, idxD, idxB = strings.Index(got, "a.txt"), strings.Index(got, "c.txt"), strings.Index(got, "d.txt"), strings.Index(got, "b.txt")
-	if !(idxA < idxC && idxC < idxD && idxD < idxB) {
+	if idxA >= idxC || idxC >= idxD || idxD >= idxB {
 		t.Fatalf("time sort order wrong:\n%s", got)
 	}
 
 	// JSON output is sorted too.
 	jsonOut := names(outputJSON, "size")
-	if !(strings.Index(jsonOut, `"c.txt"`) < strings.Index(jsonOut, `"a.txt"`)) {
+	if strings.Index(jsonOut, `"c.txt"`) >= strings.Index(jsonOut, `"a.txt"`) {
 		t.Fatalf("json size sort order wrong:\n%s", jsonOut)
 	}
 }

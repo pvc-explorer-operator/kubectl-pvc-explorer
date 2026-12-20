@@ -157,7 +157,7 @@ func TestAgentClientDoesNotRetryUnreplayableBody(t *testing.T) {
 	if err != nil {
 		t.Fatalf("doRequest: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("unexpected status: %d", resp.StatusCode)
 	}

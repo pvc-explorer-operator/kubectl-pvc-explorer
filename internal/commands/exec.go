@@ -86,7 +86,7 @@ func NewExecCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				return err
 			}
 
-			fmt.Fprintf(cmd.ErrOrStderr(), "Exec into %s/%s...\n", ns, name)
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Exec into %s/%s...\n", ns, name)
 
 			stdin := cmd.InOrStdin()
 			stdout := cmd.OutOrStdout()
@@ -107,7 +107,7 @@ func NewExecCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				if err != nil {
 					return fmt.Errorf("set raw terminal: %w", err)
 				}
-				defer term.Restore(int(stdinFile.Fd()), oldState)
+				defer func() { _ = term.Restore(int(stdinFile.Fd()), oldState) }()
 
 				sizeQueue := newTerminalSizeQueue(int(stdoutFile.Fd()))
 				defer sizeQueue.Stop()

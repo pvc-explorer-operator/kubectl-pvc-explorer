@@ -6,6 +6,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -193,10 +194,8 @@ func detectFUSE(goos string, exists func(string) bool) error {
 		}
 		return fmt.Errorf("no FUSE implementation found — install macFUSE (https://github.com/macfuse/macfuse/wiki/Getting-Started) or FUSE-T (https://www.fuse-t.org/)")
 	case "linux":
-		for _, p := range linuxFUSEPaths {
-			if exists(p) {
-				return nil
-			}
+		if slices.ContainsFunc(linuxFUSEPaths, exists) {
+			return nil
 		}
 		return fmt.Errorf("libfuse not found — install it with your package manager (apt: fuse3, yum: fuse3)")
 	}

@@ -526,7 +526,7 @@ func TestDownloadStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DownloadStream: %v", err)
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	body, err := io.ReadAll(rc)
 	if err != nil {
 		t.Fatalf("read stream: %v", err)

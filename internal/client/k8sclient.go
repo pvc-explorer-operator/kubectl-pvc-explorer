@@ -352,7 +352,7 @@ func (c *K8sClient) StreamAgentLogs(ctx context.Context, ns, name string, opts A
 	if err != nil {
 		return fmt.Errorf("get agent logs: %w", err)
 	}
-	defer stream.Close()
+	defer func() { _ = stream.Close() }()
 
 	if _, err := io.Copy(out, stream); err != nil {
 		return fmt.Errorf("stream agent logs: %w", err)

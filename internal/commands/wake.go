@@ -39,26 +39,26 @@ func NewWakeCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 			)
 			defer stop()
 
-			fmt.Fprintf(cmd.OutOrStdout(), "Waking %s/%s... ", ns, name)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Waking %s/%s... ", ns, name)
 			if err := k8s.WakeExplorer(ctx, ns, name); err != nil {
 				if errors.Is(err, context.Canceled) {
-					fmt.Fprintln(cmd.OutOrStdout(), "\nInterrupted")
+					_, _ = fmt.Fprintln(cmd.OutOrStdout(), "\nInterrupted")
 					return nil
 				}
 				return fmt.Errorf("wake: %w", err)
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "waking signal sent")
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "waking signal sent")
 			wait, _ := cmd.Flags().GetDuration("wait")
 			if wait > 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "Waiting up to %s for Running phase... ", wait)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Waiting up to %s for Running phase... ", wait)
 				if err := k8s.WaitRunning(ctx, ns, name, wait); err != nil {
 					if errors.Is(err, context.Canceled) {
-						fmt.Fprintln(cmd.OutOrStdout(), "\nInterrupted")
+						_, _ = fmt.Fprintln(cmd.OutOrStdout(), "\nInterrupted")
 						return nil
 					}
 					return err
 				}
-				fmt.Fprintln(cmd.OutOrStdout(), "ready!")
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "ready!")
 			}
 			return nil
 		},

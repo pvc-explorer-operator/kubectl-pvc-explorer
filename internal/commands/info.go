@@ -65,13 +65,13 @@ func renderAgentConfig(w io.Writer, cfg *client.AgentConfig, format string) erro
 	}
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "NAMESPACE:\t%s\n", cfg.Namespace)
-	fmt.Fprintf(tw, "PVC:\t%s\n", cfg.PVC)
-	fmt.Fprintf(tw, "POD:\t%s\n", cfg.Pod)
-	fmt.Fprintf(tw, "CLUSTER:\t%s\n", cfg.Cluster)
-	fmt.Fprintf(tw, "READONLY:\t%v\n", cfg.ReadOnly)
-	fmt.Fprintf(tw, "FORCE RW:\t%v\n", cfg.ForceRW)
-	fmt.Fprintf(tw, "PVC WATCH:\t%v\n", cfg.PVCWatch)
-	fmt.Fprintf(tw, "VERSION:\t%s\n", cfg.Version)
+	_, _ = fmt.Fprintf(tw, "NAMESPACE:\t%s\n", cfg.Namespace)
+	_, _ = fmt.Fprintf(tw, "PVC:\t%s\n", cfg.PVC)
+	_, _ = fmt.Fprintf(tw, "POD:\t%s\n", cfg.Pod)
+	_, _ = fmt.Fprintf(tw, "CLUSTER:\t%s\n", cfg.Cluster)
+	_, _ = fmt.Fprintf(tw, "READONLY:\t%v\n", cfg.ReadOnly)
+	_, _ = fmt.Fprintf(tw, "FORCE RW:\t%v\n", cfg.ForceRW)
+	_, _ = fmt.Fprintf(tw, "PVC WATCH:\t%v\n", cfg.PVCWatch)
+	_, _ = fmt.Fprintf(tw, "VERSION:\t%s\n", cfg.Version)
 	return tw.Flush()
 }

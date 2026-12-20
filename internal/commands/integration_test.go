@@ -89,7 +89,7 @@ func (a *integrationAgent) UploadFile(ctx context.Context, dir, localPath string
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return a.UploadStream(ctx, dir, filepath.Base(localPath), f)
 }
 

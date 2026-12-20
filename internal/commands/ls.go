@@ -101,7 +101,7 @@ func newLsCmd(getK8s func() (*client.K8sClient, error), agentFactory lsAgentFact
 	cmd.Flags().BoolP("long", "l", false, "Long format with permissions, owner, group, size, and mtime")
 	cmd.Flags().BoolP("all", "a", false, "Show all entries (including hidden files)")
 	cmd.Flags().BoolP("human", "h", false, "Human-readable sizes (e.g. 1.5 KB)")
-	cmd.Flags().String("sort", "name", "Sort entries by name, size, or time")
+	cmd.Flags().String("sort", sortKeyName, "Sort entries by name, size, or time")
 	// Reserve --help without -h so -h can mean human-readable sizes.
 	cmd.Flags().Bool("help", false, "help for ls")
 	return cmd
@@ -147,13 +147,15 @@ type lsRenderOptions struct {
 	sortBy string
 }
 
+const sortKeyName = "name"
+
 func parseSortKey(s string) (string, error) {
 	key := strings.ToLower(strings.TrimSpace(s))
 	if key == "" {
-		key = "name"
+		key = sortKeyName
 	}
 	switch key {
-	case "name", "size", "time":
+	case sortKeyName, "size", "time":
 		return key, nil
 	default:
 		return "", fmt.Errorf("unsupported sort %q (supported: name, size, time)", s)
@@ -163,7 +165,7 @@ func parseSortKey(s string) (string, error) {
 func sortFileEntries(entries []client.FileEntry, by string) {
 	key, err := parseSortKey(by)
 	if err != nil {
-		key = "name"
+		key = sortKeyName
 	}
 	modTime := func(e client.FileEntry) time.Time {
 		t, err := time.Parse(time.RFC3339Nano, e.ModTime)
@@ -204,10 +206,6 @@ func humanSize(n int64) string {
 	return fmt.Sprintf("%d B", n)
 }
 
-func renderFileList(w io.Writer, p string, resp *client.ListResponse, format string) error {
-	return renderFileListWithOptions(w, p, resp, lsRenderOptions{format: format})
-}
-
 func formatSize(size int64, isDir, human bool) string {
 	if isDir {
 		return "-"
@@ -241,7 +239,7 @@ func renderFileListWithOptions(w io.Writer, p string, resp *client.ListResponse,
 
 	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
 	if opts.long {
-		fmt.Fprintln(tw, "PERMISSIONS\tOWNER\tGROUP\tSIZE\tMODIFIED\tNAME")
+		_, _ = fmt.Fprintln(tw, "PERMISSIONS\tOWNER\tGROUP\tSIZE\tMODIFIED\tNAME")
 		for _, e := range resp.Entries {
 			size := formatSize(e.Size, e.IsDir, opts.human)
 			mode := e.Mode
@@ -259,15 +257,15 @@ func renderFileListWithOptions(w io.Writer, p string, resp *client.ListResponse,
 			if group == "" {
 				group = "-"
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", mode, owner, group, size, e.ModTime, e.Name)
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", mode, owner, group, size, e.ModTime, e.Name)
 		}
 		return tw.Flush()
 	}
 
 	if opts.format == outputWide {
-		fmt.Fprintln(tw, "NAME\tSIZE\tTYPE\tMODIFIED\tPATH")
+		_, _ = fmt.Fprintln(tw, "NAME\tSIZE\tTYPE\tMODIFIED\tPATH")
 	} else {
-		fmt.Fprintln(tw, "NAME\tSIZE\tTYPE\tMODIFIED")
+		_, _ = fmt.Fprintln(tw, "NAME\tSIZE\tTYPE\tMODIFIED")
 	}
 	for _, e := range resp.Entries {
 		typ := "file"
@@ -276,9 +274,9 @@ func renderFileListWithOptions(w io.Writer, p string, resp *client.ListResponse,
 		}
 		size := formatSize(e.Size, e.IsDir, opts.human)
 		if opts.format == outputWide {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.Name, size, typ, e.ModTime, path.Join(p, e.Name))
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.Name, size, typ, e.ModTime, path.Join(p, e.Name))
 		} else {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Name, size, typ, e.ModTime)
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Name, size, typ, e.ModTime)
 		}
 	}
 	return tw.Flush()

@@ -38,7 +38,7 @@ func NewMvCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 			if err := ac.RenamePath(ctx, src, dst); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Renamed %q to %q in PVCExplorer %s/%s\n", src, dst, ns, name)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Renamed %q to %q in PVCExplorer %s/%s\n", src, dst, ns, name)
 			return nil
 		},
 	}

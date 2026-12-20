@@ -89,7 +89,7 @@ func (f *fakeRemote) UploadFile(ctx context.Context, dir, localPath string) erro
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	return f.UploadStream(ctx, dir, filepath.Base(localPath), file)
 }
 
@@ -120,7 +120,7 @@ func (f *fakeRemote) DownloadFile(_ context.Context, p string) ([]byte, string, 
 		if clean == "/" {
 			prefix = "/"
 		}
-		var paths []string
+		paths := make([]string, 0, len(f.files))
 		for name := range f.files {
 			paths = append(paths, name)
 		}

@@ -94,7 +94,12 @@ func getK8sClient() (*client.K8sClient, error) {
 
 		restCfg, err := kubeConfig.ClientConfig()
 		if err != nil {
-			k8sErr = fmt.Errorf("kubeconfig: %w\n\nMake sure you have a valid kubeconfig (--kubeconfig, --context, $KUBECONFIG, ~/.kubectl-pvc.yaml, or ~/.kube/config) and a running cluster", err)
+			k8sErr = fmt.Errorf(
+				"kubeconfig: %w\n\nMake sure you have a valid kubeconfig "+
+					"(--kubeconfig, --context, $KUBECONFIG, ~/.kubectl-pvc.yaml, or ~/.kube/config) "+
+					"and a running cluster",
+				err,
+			)
 			return
 		}
 
@@ -122,13 +127,16 @@ func getK8sClient() (*client.K8sClient, error) {
 	return k8sClient, k8sErr
 }
 
-func wrapK8s(f func(*client.K8sClient, *cobra.Command, []string) error) cobra.PositionalArgs {
-	return nil
+func buildVersion() string {
+	if commit == "none" && date == "unknown" {
+		return version
+	}
+	return fmt.Sprintf("%s (commit %s, built %s)", version, commit, date)
 }
 
 var rootCmd = &cobra.Command{
 	Use:     "kubectl-pvc",
-	Version: version,
+	Version: buildVersion(),
 	Short:   "A kubectl plugin to browse and manage PVC contents",
 	Long:    `A kubectl plugin that provides CLI access to PersistentVolumeClaim contents via the PVC Explorer operator.`,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
@@ -164,25 +172,39 @@ var rootCmd = &cobra.Command{
 
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
-		var exitErr *commands.ExitCodeError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*commands.ExitCodeError](err); ok {
 			if exitErr.Error() != "" {
-				fmt.Fprintln(os.Stderr, exitErr)
+				_, _ = fmt.Fprintln(os.Stderr, exitErr)
 			}
 			os.Exit(exitErr.Code)
 		}
-		fmt.Fprintln(os.Stderr, err)
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
 func init() {
-	rootCmd.PersistentFlags().StringP("namespace", "n", "", "Kubernetes namespace (default: $PVC_EXPLORER_NAMESPACE, config, or 'default')")
-	rootCmd.PersistentFlags().String("config", "", "Path to config file (default: $PVC_EXPLORER_CONFIG or ~/.kubectl-pvc.yaml)")
-	rootCmd.PersistentFlags().String("kubeconfig", "", "Path to kubeconfig file (default: config, $KUBECONFIG, or ~/.kube/config)")
+	rootCmd.PersistentFlags().StringP(
+		"namespace", "n", "",
+		"Kubernetes namespace (default: $PVC_EXPLORER_NAMESPACE, config, or 'default')",
+	)
+	rootCmd.PersistentFlags().String(
+		"config", "",
+		"Path to config file (default: $PVC_EXPLORER_CONFIG or ~/.kubectl-pvc.yaml)",
+	)
+	rootCmd.PersistentFlags().String(
+		"kubeconfig", "",
+		"Path to kubeconfig file (default: config, $KUBECONFIG, or ~/.kube/config)",
+	)
 	rootCmd.PersistentFlags().String("context", "", "Kubeconfig context to use (default: current-context)")
-	rootCmd.PersistentFlags().Duration("timeout", 0, "Timeout for Kubernetes API and agent requests (e.g. 30s; 0 = no timeout)")
-	rootCmd.PersistentFlags().Int("retries", 0, "Maximum attempts for transient API failures (default 3; 0 = config/default)")
+	rootCmd.PersistentFlags().Duration(
+		"timeout", 0,
+		"Timeout for Kubernetes API and agent requests (e.g. 30s; 0 = no timeout)",
+	)
+	rootCmd.PersistentFlags().Int(
+		"retries", 0,
+		"Maximum attempts for transient API failures (default 3; 0 = config/default)",
+	)
 	rootCmd.PersistentFlags().Bool("verbose", false, "Enable debug logging")
 	rootCmd.PersistentFlags().Bool("debug", false, "Enable debug logging (alias for --verbose)")
 	rootCmd.PersistentFlags().Bool("no-update-check", false, "Disable checking for newer plugin releases")

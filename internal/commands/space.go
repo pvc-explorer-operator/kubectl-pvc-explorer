@@ -62,8 +62,8 @@ func renderSpace(w io.Writer, info *client.SpaceInfo, format string) error {
 	}
 
 	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(tw, "USED\tTOTAL\tFREE")
-	fmt.Fprintf(tw, "%s\t%s\t%s\n",
+	_, _ = fmt.Fprintln(tw, "USED\tTOTAL\tFREE")
+	_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n",
 		humanBytes(info.Used), humanBytes(info.Total), humanBytes(info.Free))
 	return tw.Flush()
 }

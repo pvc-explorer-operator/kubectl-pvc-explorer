@@ -46,7 +46,7 @@ Mode must be an octal permission mask such as 755 or 0644.`,
 			if err := ac.Chmod(ctx, p, mode); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Changed mode of %q to %s in PVCExplorer %s/%s\n", p, mode, ns, name)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Changed mode of %q to %s in PVCExplorer %s/%s\n", p, mode, ns, name)
 			return nil
 		},
 	}
@@ -91,9 +91,9 @@ group unchanged; UID:GID changes both.`,
 				return err
 			}
 			if gid < 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "Changed owner of %q to uid %d in PVCExplorer %s/%s\n", p, uid, ns, name)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Changed owner of %q to uid %d in PVCExplorer %s/%s\n", p, uid, ns, name)
 			} else {
-				fmt.Fprintf(cmd.OutOrStdout(), "Changed owner of %q to %d:%d in PVCExplorer %s/%s\n", p, uid, gid, ns, name)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Changed owner of %q to %d:%d in PVCExplorer %s/%s\n", p, uid, gid, ns, name)
 			}
 			return nil
 		},

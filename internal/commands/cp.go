@@ -200,12 +200,8 @@ func multiRemoteCopy(ctx context.Context, ns string, sources []string, dst strin
 		if err != nil {
 			return fmt.Errorf("destination %s: %w", dstName, err)
 		}
-		dir, statErr := remoteIsDir(ctx, ac, cleanDst)
+		isDir = remoteIsDir(ctx, ac, cleanDst)
 		ac.Close()
-		if statErr != nil {
-			return fmt.Errorf("destination %s:%s: %w", dstName, dstPath, statErr)
-		}
-		isDir = dir
 	}
 	if !isDir {
 		return fmt.Errorf("destination %s must be an existing directory or end with / when copying multiple sources", dst)
@@ -251,22 +247,14 @@ func copyRemoteToRemote(ctx context.Context, ns, src, dst string, opts cpOptions
 	}
 	defer dstAC.Close()
 
-	srcIsDir, err := remoteIsDir(ctx, srcAC, cleanSrc)
-	if err != nil {
-		return fmt.Errorf("source %s:%s: %w", srcName, srcPath, err)
-	}
-	if srcIsDir {
+	if remoteIsDir(ctx, srcAC, cleanSrc) {
 		return fmt.Errorf("source %s:%s is a directory (remote-to-remote directory copy is not supported)", srcName, srcPath)
 	}
 
 	dir := cleanDst
 	filename := path.Base(cleanSrc)
 	if !strings.HasSuffix(dstPath, "/") && cleanDst != "/" {
-		dstIsDir, err := remoteIsDir(ctx, dstAC, cleanDst)
-		if err != nil {
-			return fmt.Errorf("destination %s:%s: %w", dstName, dstPath, err)
-		}
-		if !dstIsDir {
+		if !remoteIsDir(ctx, dstAC, cleanDst) {
 			dir = path.Dir(cleanDst)
 			filename = path.Base(cleanDst)
 		}
@@ -289,7 +277,7 @@ func copyRemoteToRemote(ctx context.Context, ns, src, dst string, opts cpOptions
 	if err != nil {
 		return fmt.Errorf("download from source %s:%s: %w", srcName, srcPath, err)
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 
 	counter := &countingReader{r: rc}
 	var reader io.Reader = counter
@@ -314,7 +302,7 @@ func copyRemoteToRemote(ctx context.Context, ns, src, dst string, opts cpOptions
 			return err
 		}
 	}
-	fmt.Fprintf(opts.out, "Copied %s:%s -> %s:%s (%d bytes)\n", srcName, cleanSrc, dstName, target, counter.n)
+	_, _ = fmt.Fprintf(opts.out, "Copied %s:%s -> %s:%s (%d bytes)\n", srcName, cleanSrc, dstName, target, counter.n)
 	return nil
 }
 
@@ -322,7 +310,7 @@ func isRemote(s string) bool {
 	return strings.Contains(s, ":")
 }
 
-func parseRemote(s string) (name, path string) {
+func parseRemote(s string) (name, remotePath string) {
 	parts := strings.SplitN(s, ":", 2)
 	return parts[0], parts[1]
 }
@@ -348,11 +336,7 @@ func download(ctx context.Context, ns, src, dst string, opts cpOptions, factory 
 	}
 	defer ac.Close()
 
-	isDir, err := remoteIsDir(ctx, ac, p)
-	if err != nil {
-		return err
-	}
-	if isDir {
+	if remoteIsDir(ctx, ac, p) {
 		if !opts.recursive {
 			return fmt.Errorf("%s:%s is a directory (use -r/--recursive to copy directories)", name, p)
 		}
@@ -380,7 +364,7 @@ func downloadFile(ctx context.Context, ac cpAgent, name, p, dst string, opts cpO
 	if err != nil {
 		return err
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 
 	out := dst
 	if out == "" || out == "." {
@@ -418,7 +402,7 @@ func downloadFile(ctx context.Context, ac cpAgent, name, p, dst string, opts cpO
 			return err
 		}
 	}
-	fmt.Fprintf(opts.out, "Downloaded %s -> %s (%d bytes)\n", p, out, n)
+	_, _ = fmt.Fprintf(opts.out, "Downloaded %s -> %s (%d bytes)\n", p, out, n)
 	return nil
 }
 
@@ -446,28 +430,28 @@ func downloadDir(ctx context.Context, ac cpAgent, name, p, dst string, opts cpOp
 			}
 		}
 	}
-	fmt.Fprintf(opts.out, "Downloaded directory %s -> %s (%d files)\n", p, target, count)
+	_, _ = fmt.Fprintf(opts.out, "Downloaded directory %s -> %s (%d files)\n", p, target, count)
 	return nil
 }
 
-func remoteIsDir(ctx context.Context, ac cpAgent, p string) (bool, error) {
+func remoteIsDir(ctx context.Context, ac cpAgent, p string) bool {
 	clean := path.Clean("/" + p)
 	if clean == "/" {
-		return true, nil
+		return true
 	}
 	listing, err := ac.ListFiles(ctx, path.Dir(clean))
 	if err != nil {
 		// Listing the parent can fail for files/missing paths; let the
 		// download attempt report a clear error.
-		return false, nil
+		return false
 	}
 	base := path.Base(clean)
 	for _, entry := range listing.Entries {
 		if entry.Name == base {
-			return entry.IsDir, nil
+			return entry.IsDir
 		}
 	}
-	return false, nil
+	return false
 }
 
 func remoteBaseName(p string) string {
@@ -647,7 +631,7 @@ func uploadLocalFile(ctx context.Context, ac cpAgent, name, dir, localPath, disp
 	if err != nil {
 		return fmt.Errorf("open local file: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
 		return fmt.Errorf("stat local file: %w", err)
@@ -682,7 +666,7 @@ func uploadLocalFile(ctx context.Context, ac cpAgent, name, dir, localPath, disp
 			return err
 		}
 	}
-	fmt.Fprintf(opts.out, "Uploaded %s -> %s:%s\n", localPath, name, display)
+	_, _ = fmt.Fprintf(opts.out, "Uploaded %s -> %s:%s\n", localPath, name, display)
 	return nil
 }
 

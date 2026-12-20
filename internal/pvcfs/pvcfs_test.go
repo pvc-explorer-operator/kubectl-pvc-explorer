@@ -321,7 +321,7 @@ func TestGetAttrAndOpenDir(t *testing.T) {
 	if status != fuse.OK {
 		t.Fatalf("open root status = %v", status)
 	}
-	var names []string
+	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		names = append(names, e.Name)
 	}

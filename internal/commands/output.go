@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -35,10 +36,8 @@ func parseOutputFormat(cmd *cobra.Command, allowed ...string) (string, error) {
 	if format == outputDefault {
 		return format, nil
 	}
-	for _, a := range allowed {
-		if format == a {
-			return format, nil
-		}
+	if slices.Contains(allowed, format) {
+		return format, nil
 	}
 	return "", fmt.Errorf("unsupported output format %q (supported: %s)", format, strings.Join(allowed, ", "))
 }

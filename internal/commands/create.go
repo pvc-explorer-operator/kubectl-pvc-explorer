@@ -77,7 +77,7 @@ func NewCreateCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 			dryRun, _ := cmd.Flags().GetBool("dry-run")
 			output, _ := cmd.Flags().GetString("output")
 			if dryRun && output == "" {
-				output = "yaml"
+				output = outputYAML
 			}
 			switch output {
 			case "", "yaml", "json":
@@ -106,10 +106,10 @@ func NewCreateCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 			}
 
 			if dryRun {
-				fmt.Fprintf(cmd.OutOrStdout(), "PVCExplorer %s/%s validated (dry run)\n", ns, name)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "PVCExplorer %s/%s validated (dry run)\n", ns, name)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "PVCExplorer %s/%s created\n", ns, name)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "PVCExplorer %s/%s created\n", ns, name)
 			return nil
 		},
 	}
