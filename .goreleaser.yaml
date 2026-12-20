@@ -31,6 +31,30 @@ archives:
       {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
     files: []
 
+dockers_v2:
+  - id: kubectl-pvc-explorer
+    ids:
+      - kubectl-pvc-explorer
+    dockerfile: Dockerfile
+    images:
+      - ghcr.io/pvc-explorer-operator/kubectl-pvc-explorer
+    tags:
+      - "{{ .Version }}"
+      - "latest"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    annotations:
+      org.opencontainers.image.title: kubectl-pvc-explorer
+      org.opencontainers.image.description: >-
+        A kubectl plugin to browse and manage PersistentVolumeClaim contents
+        via the PVC Explorer operator.
+      org.opencontainers.image.url: https://github.com/pvc-explorer-operator/kubectl-pvc-explorer
+      org.opencontainers.image.source: https://github.com/pvc-explorer-operator/kubectl-pvc-explorer
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.licenses: Apache-2.0
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256
