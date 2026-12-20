@@ -119,6 +119,7 @@ homebrew_casks:
     repository:
       owner: pvc-explorer-operator
       name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     homepage: https://github.com/pvc-explorer-operator/kubectl-pvc-explorer
     description: >-
       A kubectl plugin to browse and manage PersistentVolumeClaim contents
