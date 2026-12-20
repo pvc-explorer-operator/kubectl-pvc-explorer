@@ -20,6 +20,22 @@ brew install pvc-explorer-operator/tap/kubectl-pvc
 
 The cask is published to [pvc-explorer-operator/homebrew-tap](https://github.com/pvc-explorer-operator/homebrew-tap) by GoReleaser on each release.
 
+### Docker
+
+Multi-architecture images for Linux (`amd64` and `arm64`) are published to
+[GitHub Container Registry](https://github.com/pvc-explorer-operator/kubectl-pvc-explorer/pkgs/container/kubectl-pvc-explorer)
+on each release:
+
+```bash
+docker run --rm \
+  -v "$HOME/.kube/config:/kube/config:ro" \
+  ghcr.io/pvc-explorer-operator/kubectl-pvc-explorer:latest \
+  list -n my-namespace --kubeconfig /kube/config
+```
+
+Mount local directories when transferring files with `cp`. The container runs
+as a non-root user and includes CA certificates for HTTPS connections.
+
 ### Manual (from source)
 
 ```bash
