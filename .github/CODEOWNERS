@@ -1,0 +1,29 @@
+# Code owners are automatically requested for review on pull requests.
+# Maintainer ownership is defined in MAINTAINERS.md.
+
+# Default owner for all repository files.
+* @ricardoleal
+
+# CLI entrypoint and command implementations.
+/cmd/ @ricardoleal
+/internal/commands/ @ricardoleal
+
+# API clients, filesystem, configuration, and supporting packages.
+/internal/ @ricardoleal
+/main.go @ricardoleal
+
+# Dependencies, build tooling, and CI/CD.
+/go.mod @ricardoleal
+/go.sum @ricardoleal
+/Makefile @ricardoleal
+/.github/ @ricardoleal
+/.golangci.yml @ricardoleal
+/.goreleaser.yaml @ricardoleal
+/.gitleaks.toml @ricardoleal
+/.pre-commit-config.yaml @ricardoleal
+
+# Governance, security, and release policy.
+/CONTRIBUTING.md @ricardoleal
+/MAINTAINERS.md @ricardoleal
+/SECURITY.md @ricardoleal
+/CODE_OF_CONDUCT.md @ricardoleal

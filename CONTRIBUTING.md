@@ -120,6 +120,12 @@ The `main` branch is protected by an active repository ruleset named
 - Repository admins can bypass the ruleset only when merging a pull request, so
   direct pushes remain blocked even for administrators.
 
+Code review auto-assignment is configured in `.github/CODEOWNERS`, which maps
+repository paths to the maintainers listed in [MAINTAINERS.md](MAINTAINERS.md).
+Pull requests automatically request review from the matching code owners.
+When adding or changing maintainers, update both `MAINTAINERS.md` and
+`.github/CODEOWNERS`.
+
 Repository admins manage the ruleset under **Settings → Rules → Rulesets** or
 through the REST API (`GET /repos/{owner}/{repo}/rulesets`). Update this section
 when ruleset settings change.
