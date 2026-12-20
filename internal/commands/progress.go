@@ -122,13 +122,7 @@ func formatProgressLine(p *progressBar, now time.Time) string {
 	if p.total <= 0 {
 		return ""
 	}
-	cur := p.current
-	if cur > p.total {
-		cur = p.total
-	}
-	if cur < 0 {
-		cur = 0
-	}
+	cur := max(min(p.current, p.total), 0)
 
 	elapsed := now.Sub(p.start)
 	if elapsed <= 0 {
@@ -143,13 +137,7 @@ func formatProgressLine(p *progressBar, now time.Time) string {
 	eta := time.Duration(remaining * float64(time.Second))
 
 	frac := float64(cur) / float64(p.total)
-	filled := int(frac * float64(progressWidth))
-	if filled > progressWidth {
-		filled = progressWidth
-	}
-	if filled < 0 {
-		filled = 0
-	}
+	filled := max(min(int(frac*float64(progressWidth)), progressWidth), 0)
 	bar := strings.Repeat("#", filled) + strings.Repeat("-", progressWidth-filled)
 
 	return fmt.Sprintf("%s %s / %s [%s] %3.0f%% %s/s ETA %s",
@@ -219,14 +207,11 @@ func (g *progressGroup) add(label string, total int64) *progressBar {
 func (g *progressGroup) renderLocked(now time.Time) {
 	var sb strings.Builder
 	if g.drawn > 0 {
-		fmt.Fprintf(&sb, "\r\033[%dA", g.drawn)
+		_, _ = fmt.Fprintf(&sb, "\r\033[%dA", g.drawn)
 	}
 	lines := len(g.bars)
-	total := g.drawn
-	if lines > total {
-		total = lines
-	}
-	for i := 0; i < total; i++ {
+	total := max(g.drawn, lines)
+	for i := range total {
 		sb.WriteString("\r\033[K")
 		if i < lines {
 			sb.WriteString(formatProgressLine(g.bars[i], now))
@@ -252,7 +237,7 @@ func (g *progressGroup) finishLocked(b *progressBar, now time.Time) {
 
 	var sb strings.Builder
 	if g.drawn > 0 {
-		fmt.Fprintf(&sb, "\r\033[%dA", g.drawn)
+		_, _ = fmt.Fprintf(&sb, "\r\033[%dA", g.drawn)
 	}
 	sb.WriteString("\r\033[K")
 	sb.WriteString(formatProgressLine(b, now))

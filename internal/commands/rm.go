@@ -29,7 +29,7 @@ pass --yes to skip the prompt.`,
 					return fmt.Errorf("confirm deletion: %w", err)
 				}
 				if !ok {
-					fmt.Fprintf(cmd.OutOrStdout(), "Deletion of %q from PVCExplorer %s/%s aborted\n", p, ns, name)
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deletion of %q from PVCExplorer %s/%s aborted\n", p, ns, name)
 					return nil
 				}
 			}
@@ -54,7 +54,7 @@ pass --yes to skip the prompt.`,
 			if err := ac.RemovePath(ctx, p); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Deleted %q from PVCExplorer %s/%s\n", p, ns, name)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deleted %q from PVCExplorer %s/%s\n", p, ns, name)
 			return nil
 		},
 	}

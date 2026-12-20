@@ -50,14 +50,9 @@ func runInParallel(ctx context.Context, items []string, concurrency int, fn func
 	var mu sync.Mutex
 	var firstErr error
 
-	workers := concurrency
-	if workers > len(items) {
-		workers = len(items)
-	}
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	workers := min(concurrency, len(items))
+	for range workers {
+		wg.Go(func() {
 			for item := range jobs {
 				if err := fn(item); err != nil {
 					mu.Lock()
@@ -69,7 +64,7 @@ func runInParallel(ctx context.Context, items []string, concurrency int, fn func
 					return
 				}
 			}
-		}()
+		})
 	}
 
 sendLoop:

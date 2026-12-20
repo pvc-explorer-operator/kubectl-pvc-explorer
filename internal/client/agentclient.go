@@ -23,6 +23,11 @@ import (
 	"k8s.io/client-go/transport/spdy"
 )
 
+const (
+	headerContentType = "Content-Type"
+	contentTypeJSON   = "application/json"
+)
+
 type AgentClient struct {
 	token   string
 	podName string
@@ -78,7 +83,7 @@ func (c *AgentClient) ensureTunnel(ctx context.Context) error {
 		return nil
 	}
 
-	url := c.typed.CoreV1().RESTClient().Post().
+	endpointURL := c.typed.CoreV1().RESTClient().Post().
 		Namespace(c.ns).
 		Resource("pods").
 		Name(c.podName).
@@ -89,7 +94,7 @@ func (c *AgentClient) ensureTunnel(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("spdy transport: %w", err)
 	}
-	dialer := spdy.NewDialer(upgrader, &http.Client{Transport: transport}, "POST", url)
+	dialer := spdy.NewDialer(upgrader, &http.Client{Transport: transport}, "POST", endpointURL)
 
 	stopCh := make(chan struct{})
 	readyCh := make(chan struct{})
@@ -178,7 +183,7 @@ func (c *AgentClient) doRequest(ctx context.Context, method, agentPath string, h
 			method, endpoint, attempt, attempts, resp.StatusCode, resp.Status, time.Since(attemptStart))
 		if isRetryableStatus(resp.StatusCode) && attempt < attempts && canRetry {
 			_, _ = io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			lastErr = fmt.Errorf("agent request: %s", resp.Status)
 			if waitErr := waitRetry(ctx, base, attempt); waitErr != nil {
 				return nil, lastErr
@@ -237,7 +242,7 @@ func (c *AgentClient) GetConfig(ctx context.Context) (*AgentConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
 		return nil, fmt.Errorf("get agent config: %s %s", resp.Status, string(b))
@@ -270,7 +275,7 @@ func (c *AgentClient) ListFiles(ctx context.Context, p string) (*ListResponse, e
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
 		return nil, fmt.Errorf("list files: %s %s", resp.Status, string(b))
@@ -290,7 +295,7 @@ func (c *AgentClient) CatFile(ctx context.Context, p string) ([]byte, error) {
 
 	if resp.StatusCode == http.StatusOK {
 		body, rerr := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if rerr != nil {
 			return nil, rerr
 		}
@@ -299,13 +304,13 @@ func (c *AgentClient) CatFile(ctx context.Context, p string) ([]byte, error) {
 			return body, nil
 		}
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 
 	resp2, err := c.doRequest(ctx, http.MethodGet, "/api/download?path="+url.QueryEscape(p), nil, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer resp2.Body.Close()
+	defer func() { _ = resp2.Body.Close() }()
 	if resp2.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp2.Body)
 		return nil, fmt.Errorf("cat: %s %s", resp2.Status, string(b))
@@ -318,7 +323,7 @@ func (c *AgentClient) DownloadFile(ctx context.Context, p string) ([]byte, strin
 	if err != nil {
 		return nil, "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
 		return nil, "", fmt.Errorf("download: %s %s", resp.Status, string(b))
@@ -337,7 +342,7 @@ func (c *AgentClient) DownloadStream(ctx context.Context, p string) (io.ReadClos
 	}
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return nil, "", fmt.Errorf("download: %s %s", resp.Status, string(b))
 	}
 	return resp.Body, resp.Header.Get("Content-Disposition"), nil
@@ -368,17 +373,21 @@ func (c *AgentClient) UploadStream(ctx context.Context, dir, filename string, r 
 	}()
 
 	resp, err := c.doRequest(ctx, http.MethodPost, "/api/upload?path="+url.QueryEscape(dir),
-		map[string]string{"Content-Type": mw.FormDataContentType()}, pr)
+		map[string]string{headerContentType: mw.FormDataContentType()}, pr)
 	if err != nil {
 		_ = pr.CloseWithError(err)
-		<-writeErrCh
+		if werr := <-writeErrCh; werr != nil {
+			logging.Debugf("upload writer: %v", werr)
+		}
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		_ = pr.CloseWithError(fmt.Errorf("upload failed"))
-		<-writeErrCh
+		if werr := <-writeErrCh; werr != nil {
+			logging.Debugf("upload writer: %v", werr)
+		}
 		return fmt.Errorf("upload: %s %s", resp.Status, string(b))
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
@@ -393,7 +402,7 @@ func (c *AgentClient) UploadFile(ctx context.Context, dir, localPath string) err
 	if err != nil {
 		return fmt.Errorf("open local file: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return c.UploadStream(ctx, dir, filepath.Base(localPath), f)
 }
 
@@ -402,7 +411,7 @@ func (c *AgentClient) WriteFile(ctx context.Context, p string, data []byte) erro
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("write: %s %s", resp.Status, string(b))
@@ -420,11 +429,11 @@ func (c *AgentClient) SetForceRW(ctx context.Context, force bool) error {
 		return fmt.Errorf("encode mode request: %w", err)
 	}
 	resp, err := c.doRequest(ctx, http.MethodPost, "/api/mode",
-		map[string]string{"Content-Type": "application/json"}, bytes.NewReader(payload))
+		map[string]string{headerContentType: contentTypeJSON}, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("set agent read-write mode: %s", formatAgentError(resp.Status, b))
@@ -444,7 +453,7 @@ func (c *AgentClient) GetSpace(ctx context.Context) (*SpaceInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		return nil, fmt.Errorf("get space: %s", formatAgentError(resp.Status, b))
@@ -477,11 +486,11 @@ func (c *AgentClient) Chmod(ctx context.Context, p, mode string) error {
 		return fmt.Errorf("encode chmod request: %w", err)
 	}
 	resp, err := c.doRequest(ctx, http.MethodPost, "/api/chmod?path="+url.QueryEscape(p),
-		map[string]string{"Content-Type": "application/json"}, bytes.NewReader(payload))
+		map[string]string{headerContentType: contentTypeJSON}, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("chmod %q: %s", p, formatAgentError(resp.Status, b))
@@ -506,11 +515,11 @@ func (c *AgentClient) Chown(ctx context.Context, p string, uid, gid int) error {
 		return fmt.Errorf("encode chown request: %w", err)
 	}
 	resp, err := c.doRequest(ctx, http.MethodPost, "/api/chown?path="+url.QueryEscape(p),
-		map[string]string{"Content-Type": "application/json"}, bytes.NewReader(payload))
+		map[string]string{headerContentType: contentTypeJSON}, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("chown %q: %s", p, formatAgentError(resp.Status, b))
@@ -527,7 +536,7 @@ func (c *AgentClient) Mkdir(ctx context.Context, p string) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("mkdir %q: %s", p, formatAgentError(resp.Status, b))
@@ -544,7 +553,7 @@ func (c *AgentClient) RemovePath(ctx context.Context, p string) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("delete %q: %s", p, formatAgentError(resp.Status, b))
@@ -565,11 +574,11 @@ func (c *AgentClient) RenamePath(ctx context.Context, from, to string) error {
 		return fmt.Errorf("encode rename request: %w", err)
 	}
 	resp, err := c.doRequest(ctx, http.MethodPost, "/api/rename",
-		map[string]string{"Content-Type": "application/json"}, bytes.NewReader(payload))
+		map[string]string{headerContentType: contentTypeJSON}, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("rename %q to %q: %s", from, to, formatAgentError(resp.Status, b))

@@ -31,7 +31,7 @@ interactively; pass --yes to skip the prompt.`,
 					return fmt.Errorf("confirm deletion: %w", err)
 				}
 				if !ok {
-					fmt.Fprintf(cmd.OutOrStdout(), "Deletion of PVCExplorer %s/%s aborted\n", ns, name)
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deletion of PVCExplorer %s/%s aborted\n", ns, name)
 					return nil
 				}
 			}
@@ -50,7 +50,7 @@ interactively; pass --yes to skip the prompt.`,
 			if err := k8s.DeleteExplorer(ctx, ns, name); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "PVCExplorer %s/%s deleted\n", ns, name)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "PVCExplorer %s/%s deleted\n", ns, name)
 			return nil
 		},
 	}
@@ -64,7 +64,7 @@ func confirmDeletion(in io.Reader, out io.Writer, ns, name string) (bool, error)
 }
 
 func confirmAction(in io.Reader, out io.Writer, prompt string) (bool, error) {
-	fmt.Fprint(out, prompt)
+	_, _ = fmt.Fprint(out, prompt)
 	scanner := bufio.NewScanner(in)
 	if !scanner.Scan() {
 		if err := scanner.Err(); err != nil {

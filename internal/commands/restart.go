@@ -35,7 +35,7 @@ must be awake (Running); use 'wake' first if it is scaled to zero.`,
 			if err != nil {
 				return fmt.Errorf("restart: %w", err)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Restarted %s/%s (deleted pod %s)\n", ns, name, podName)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Restarted %s/%s (deleted pod %s)\n", ns, name, podName)
 			return nil
 		},
 	}

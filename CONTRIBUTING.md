@@ -10,6 +10,7 @@ Thank you for taking the time to contribute! Every bug report, feature idea, and
 - [How to report a bug](#how-to-report-a-bug)
 - [How to suggest a feature](#how-to-suggest-a-feature)
 - [How to submit a pull request](#how-to-submit-a-pull-request)
+- [CI approval](#ci-approval)
 - [CI and metadata safety](#ci-and-metadata-safety)
 - [Integration tests](#integration-tests)
 - [FUSE tests in CI](#fuse-tests-in-ci)
@@ -73,15 +74,36 @@ Use the **Feature request** issue template. Explain the problem you're trying to
 4. Run the linter: `make lint-fix`
 5. Open a pull request against `main`. Fill in the PR template.
 
-> **Note:** CI checks (lint, test, DCO) and branch protection rulesets are not yet configured. This section describes the intended workflow once CI is set up. See [OPENSSF_BASELINE_ISSUE_DRAFTS.md](OPENSSF_BASELINE_ISSUE_DRAFTS.md) for planned improvements.
+> **Note:** CI runs lint, test, integration, and DCO checks on pull requests, but
+> every run waits for approval from a required reviewer. See
+> [CI approval](#ci-approval). Branch protection rulesets are being rolled out
+> separately. See [OPENSSF_BASELINE_ISSUE_DRAFTS.md](OPENSSF_BASELINE_ISSUE_DRAFTS.md)
+> for planned improvements.
 
 A maintainer will review within a reasonable time. If you haven't heard back in a week, feel free to ping the thread.
 
 ---
 
+## CI approval
+
+All CI and release pipelines are gated by the `ci-approval` GitHub environment.
+A run starts only after an admin or maintainer with reviewer access approves the
+pending deployment:
+
+1. Open or update a pull request.
+2. In the **Actions** tab, open the pending `CI` run and select **Review
+   deployments**.
+3. Approve the `ci-approval` deployment. The DCO, lint, test, and integration
+   jobs then start automatically.
+
+Tagged releases use the same approval gate before goreleaser runs. If a run is
+cancelled or a new commit is pushed, a new approval is required.
+
+---
+
 ## CI and metadata safety
 
-> **Note:** CI workflows beyond the release pipeline are not yet implemented. The following describes the intended policy once CI is in place.
+The following policy applies to all CI and release workflows.
 
 Workflow inputs are treated as untrusted unless proven otherwise. In particular, branch names, tag names, pull request metadata, and event payload fields must be validated before they are used in shell commands, filenames, API paths, or release operations.
 
@@ -171,6 +193,12 @@ git commit -s -m "Your commit message"
 ```
 
 The `-s` flag adds a `Signed-off-by` line to your commit message. This indicates your agreement with the DCO.
+
+The `dco` job in the `CI` GitHub Actions workflow verifies that every commit in a
+pull request has a `Signed-off-by` trailer matching the commit author or
+committer. Pull requests with unsigned commits fail the `dco` check. To fix
+existing commits, run `git rebase --signoff <base-branch>` and force-push the
+branch.
 
 ---
 

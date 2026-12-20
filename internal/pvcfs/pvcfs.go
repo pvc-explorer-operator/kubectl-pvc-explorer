@@ -55,7 +55,7 @@ func New(c *client.AgentClient, readonly bool, timeout time.Duration) *PvcFs {
 }
 
 func NewWithCacheTTL(c *client.AgentClient, readonly bool, timeout, cacheTTL time.Duration) *PvcFs {
-	if any(c) == nil {
+	if c == nil {
 		return newWithAgent(nil, readonly, timeout, cacheTTL)
 	}
 	return newWithAgent(c, readonly, timeout, cacheTTL)
@@ -402,10 +402,7 @@ func (f *pvcFile) Read(dest []byte, off int64) (fuse.ReadResult, fuse.Status) {
 	if int(off) >= len(f.data) {
 		return fuse.ReadResultData(nil), fuse.OK
 	}
-	end := int(off) + len(dest)
-	if end > len(f.data) {
-		end = len(f.data)
-	}
+	end := min(int(off)+len(dest), len(f.data))
 	return fuse.ReadResultData(f.data[off:end]), fuse.OK
 }
 

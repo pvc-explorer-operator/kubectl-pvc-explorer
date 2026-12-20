@@ -40,7 +40,7 @@ Missing parent directories are created automatically.`,
 			if err := ac.Mkdir(ctx, p); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Created directory %q in PVCExplorer %s/%s\n", p, ns, name)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created directory %q in PVCExplorer %s/%s\n", p, ns, name)
 			return nil
 		},
 	}

@@ -44,7 +44,7 @@ func Debugf(format string, args ...any) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	fmt.Fprintf(output, "%s DEBUG %s\n",
+	_, _ = fmt.Fprintf(output, "%s DEBUG %s\n",
 		time.Now().Format(time.RFC3339Nano),
 		fmt.Sprintf(format, args...),
 	)

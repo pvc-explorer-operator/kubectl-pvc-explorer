@@ -22,7 +22,7 @@ func sha256File(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return sha256Reader(f)
 }
 
@@ -31,7 +31,7 @@ func remoteFileSHA256(ctx context.Context, ac cpAgent, p string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	return sha256Reader(rc)
 }
 
@@ -49,7 +49,7 @@ func verifyChecksums(opts cpOptions, srcDesc, dstDesc, srcHash, dstHash string) 
 	if srcHash == dstHash {
 		return nil
 	}
-	fmt.Fprintf(opts.errWriter(),
+	_, _ = fmt.Fprintf(opts.errWriter(),
 		"WARNING: checksum mismatch for %s -> %s: source sha256=%s, destination sha256=%s\n",
 		srcDesc, dstDesc, srcHash, dstHash)
 	return fmt.Errorf("checksum mismatch for %s -> %s", srcDesc, dstDesc)

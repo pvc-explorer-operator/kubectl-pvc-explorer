@@ -37,7 +37,7 @@ func NewEventsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 				return fmt.Errorf("events: %w", err)
 			}
 			if len(events) == 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "No events found for %s/%s\n", ns, name)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "No events found for %s/%s\n", ns, name)
 				return nil
 			}
 			return renderEvents(cmd.OutOrStdout(), events)
@@ -47,10 +47,10 @@ func NewEventsCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 
 func renderEvents(w io.Writer, events []corev1.Event) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(tw, "LAST SEEN\tTYPE\tREASON\tOBJECT\tMESSAGE")
+	_, _ = fmt.Fprintln(tw, "LAST SEEN\tTYPE\tREASON\tOBJECT\tMESSAGE")
 	for _, event := range events {
 		object := strings.ToLower(event.InvolvedObject.Kind) + "/" + event.InvolvedObject.Name
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
 			formatEventAge(event), event.Type, event.Reason, object, event.Message)
 	}
 	return tw.Flush()
@@ -61,10 +61,7 @@ func formatEventAge(event corev1.Event) string {
 	if ts.IsZero() {
 		return "-"
 	}
-	age := time.Since(ts)
-	if age < 0 {
-		age = 0
-	}
+	age := max(time.Since(ts), 0)
 	switch {
 	case age < time.Minute:
 		return fmt.Sprintf("%ds", int(age.Seconds()))

@@ -59,15 +59,15 @@ func NewListCmd(getK8s func() (*client.K8sClient, error)) *cobra.Command {
 
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 3, ' ', 0)
 			if format == outputWide {
-				fmt.Fprintln(w, "NAME\tNAMESPACE\tPVC\tMODE\tPHASE\tREADONLY\tAGENT ENDPOINT")
+				_, _ = fmt.Fprintln(w, "NAME\tNAMESPACE\tPVC\tMODE\tPHASE\tREADONLY\tAGENT ENDPOINT")
 				for _, s := range summaries {
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%v\t%s\n",
+					_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%v\t%s\n",
 						s.Name, s.Namespace, s.PVCName, s.Mode, s.Phase, s.ReadOnly, s.AgentEndpoint)
 				}
 			} else {
-				fmt.Fprintln(w, "NAME\tNAMESPACE\tPVC\tPHASE\tREADONLY")
+				_, _ = fmt.Fprintln(w, "NAME\tNAMESPACE\tPVC\tPHASE\tREADONLY")
 				for _, s := range summaries {
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\n",
+					_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\n",
 						s.Name, s.Namespace, s.PVCName, s.Phase, s.ReadOnly)
 				}
 			}

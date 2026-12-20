@@ -88,7 +88,7 @@ func Notify(ctx context.Context, currentVersion string, opts Options) (string, e
 	if latest == "" || !IsNewer(currentVersion, latest) {
 		return "", nil
 	}
-	fmt.Fprintf(opts.Out,
+	_, _ = fmt.Fprintf(opts.Out,
 		"A new version of kubectl-pvc is available: %s (current: %s). See https://github.com/pvc-explorer-operator/kubectl-pvc-explorer/releases/latest\n",
 		latest, currentVersion)
 	return latest, nil
@@ -139,7 +139,7 @@ func fetchLatest(ctx context.Context, client *http.Client, apiURL, currentVersio
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("update check: %s", resp.Status)
 	}
@@ -164,7 +164,7 @@ func IsNewer(current, latest string) bool {
 	if !okC || !okL {
 		return false
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if l.nums[i] != c.nums[i] {
 			return l.nums[i] > c.nums[i]
 		}
@@ -208,7 +208,7 @@ func parseVersion(v string) (version, bool) {
 		return version{}, false
 	}
 	var out version
-	for i := 0; i < len(parts); i++ {
+	for i := range parts {
 		n, err := strconv.Atoi(parts[i])
 		if err != nil || n < 0 {
 			return version{}, false

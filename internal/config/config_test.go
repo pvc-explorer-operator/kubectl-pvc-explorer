@@ -127,7 +127,7 @@ func TestLoadInvalidYAML(t *testing.T) {
 }
 
 func TestContextHelpers(t *testing.T) {
-	if cfg := FromContext(nil); cfg == nil || cfg.Namespace != "" {
+	if cfg := FromContext(context.TODO()); cfg == nil || cfg.Namespace != "" {
 		t.Fatalf("expected empty config from nil context, got %+v", cfg)
 	}
 	if cfg := FromContext(context.Background()); cfg == nil || cfg.Namespace != "" {
