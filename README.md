@@ -12,6 +12,15 @@ Uses your kubeconfig for authentication — no extra login required.
 
 ## Installation
 
+### Krew
+
+```bash
+kubectl krew install pvc
+```
+
+The Krew plugin manifest is generated from `.goreleaser.yaml` and submitted to
+[krew-index](https://github.com/kubernetes-sigs/krew-index).
+
 ### Homebrew
 
 ```bash
