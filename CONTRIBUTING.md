@@ -14,6 +14,7 @@ Thank you for taking the time to contribute! Every bug report, feature idea, and
 - [CI and metadata safety](#ci-and-metadata-safety)
 - [Integration tests](#integration-tests)
 - [FUSE tests in CI](#fuse-tests-in-ci)
+- [Dependency scanning](#dependency-scanning)
 - [Development setup](#development-setup)
 - [Commit style](#commit-style)
 
@@ -74,8 +75,9 @@ Use the **Feature request** issue template. Explain the problem you're trying to
 4. Run the linter: `make lint-fix`
 5. Open a pull request against `main`. Fill in the PR template.
 
-> **Note:** CI runs lint, test, integration, and DCO checks on pull requests, but
-> every run waits for approval from a required reviewer. See
+> **Note:** CI runs lint, test, integration, Trivy dependency vulnerability
+> scanning, and DCO checks on pull requests, but every run waits for approval
+> from a required reviewer. See
 > [CI approval](#ci-approval). Branch protection rulesets are being rolled out
 > separately. See [OPENSSF_BASELINE_ISSUE_DRAFTS.md](OPENSSF_BASELINE_ISSUE_DRAFTS.md)
 > for planned improvements.
@@ -93,8 +95,8 @@ pending deployment:
 1. Open or update a pull request.
 2. In the **Actions** tab, open the pending `CI` run and select **Review
    deployments**.
-3. Approve the `ci-approval` deployment. The DCO, lint, test, and integration
-   jobs then start automatically.
+3. Approve the `ci-approval` deployment. The DCO, lint, test, integration, and
+   Trivy dependency scan jobs then start automatically.
 
 Tagged releases use the same approval gate before goreleaser runs. If a run is
 cancelled or a new commit is pushed, a new approval is required.
@@ -152,6 +154,18 @@ kernel mount:
 - `TestKernelMountSmoke` in `internal/pvcfs/kernel_mount_test.go` performs a real
   mount only when the host exposes FUSE. On CI runners without FUSE support it
   is skipped with an explanatory message rather than failing.
+
+## Dependency scanning
+
+CI runs Trivy (`aquasecurity/trivy-action`) on every pull request and push to
+`main`, after the `ci-approval` gate. The filesystem scan checks Go module
+dependencies for known vulnerabilities and fails the `trivy` check when any
+CRITICAL or HIGH severity vulnerability is found. Run the same scan locally
+with:
+
+```bash
+trivy fs --scanners vuln --severity CRITICAL,HIGH --exit-code 1 .
+```
 
 ## Development setup
 
