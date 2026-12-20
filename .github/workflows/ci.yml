@@ -178,3 +178,24 @@ jobs:
           severity: CRITICAL,HIGH
           format: table
           exit-code: "1"
+
+  gitleaks:
+    name: gitleaks
+    needs: approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: Install gitleaks
+        run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
+
+      - name: Scan repository for secrets
+        run: gitleaks git --config .gitleaks.toml --redact --verbose --no-banner .
