@@ -15,6 +15,7 @@ Thank you for taking the time to contribute! Every bug report, feature idea, and
 - [Integration tests](#integration-tests)
 - [FUSE tests in CI](#fuse-tests-in-ci)
 - [Dependency scanning](#dependency-scanning)
+- [Secret scanning](#secret-scanning)
 - [Development setup](#development-setup)
 - [Commit style](#commit-style)
 
@@ -76,8 +77,8 @@ Use the **Feature request** issue template. Explain the problem you're trying to
 5. Open a pull request against `main`. Fill in the PR template.
 
 > **Note:** CI runs lint, test, integration, Trivy dependency vulnerability
-> scanning, and DCO checks on pull requests, but every run waits for approval
-> from a required reviewer. See
+> scanning, Gitleaks secret scanning, and DCO checks on pull requests, but every
+> run waits for approval from a required reviewer. See
 > [CI approval](#ci-approval). Branch protection rulesets are being rolled out
 > separately. See [OPENSSF_BASELINE_ISSUE_DRAFTS.md](OPENSSF_BASELINE_ISSUE_DRAFTS.md)
 > for planned improvements.
@@ -95,8 +96,9 @@ pending deployment:
 1. Open or update a pull request.
 2. In the **Actions** tab, open the pending `CI` run and select **Review
    deployments**.
-3. Approve the `ci-approval` deployment. The DCO, lint, test, integration, and
-   Trivy dependency scan jobs then start automatically.
+3. Approve the `ci-approval` deployment. The DCO, lint, test, integration,
+   Trivy dependency scan, and Gitleaks secret scan jobs then start
+   automatically.
 
 Tagged releases use the same approval gate before goreleaser runs. If a run is
 cancelled or a new commit is pushed, a new approval is required.
@@ -165,6 +167,17 @@ with:
 
 ```bash
 trivy fs --scanners vuln --severity CRITICAL,HIGH --exit-code 1 .
+```
+
+## Secret scanning
+
+CI runs Gitleaks on every pull request and push to `main`, after the
+`ci-approval` gate. The scan uses the repository's `.gitleaks.toml` config and
+scans Git history, failing the `gitleaks` check when a suspected secret is
+detected. Run the same scan locally with:
+
+```bash
+gitleaks git --config .gitleaks.toml --redact --verbose --no-banner .
 ```
 
 ## Development setup

@@ -40,6 +40,6 @@ Policy:
 
 Automated enforcement:
 
-- CI runs automated secret scanning on pull requests and pushes to `main`.
+- CI runs Gitleaks secret scanning with `.gitleaks.toml` on pull requests and pushes to `main`.
 - Pull requests that introduce suspected secrets must be fixed before merge.
 - If a scan reports a false positive, update the scanner allowlist with a narrow, file-specific exception and explain why it is safe.
