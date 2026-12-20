@@ -11,6 +11,7 @@ Thank you for taking the time to contribute! Every bug report, feature idea, and
 - [How to suggest a feature](#how-to-suggest-a-feature)
 - [How to submit a pull request](#how-to-submit-a-pull-request)
 - [CI approval](#ci-approval)
+- [Branch protection](#branch-protection)
 - [CI and metadata safety](#ci-and-metadata-safety)
 - [Integration tests](#integration-tests)
 - [FUSE tests in CI](#fuse-tests-in-ci)
@@ -79,8 +80,8 @@ Use the **Feature request** issue template. Explain the problem you're trying to
 > **Note:** CI runs lint, test, integration, Trivy dependency vulnerability
 > scanning, Gitleaks secret scanning, and DCO checks on pull requests, but every
 > run waits for approval from a required reviewer. See
-> [CI approval](#ci-approval). Branch protection rulesets are being rolled out
-> separately. See [OPENSSF_BASELINE_ISSUE_DRAFTS.md](OPENSSF_BASELINE_ISSUE_DRAFTS.md)
+> [CI approval](#ci-approval) and [Branch protection](#branch-protection).
+> See [OPENSSF_BASELINE_ISSUE_DRAFTS.md](OPENSSF_BASELINE_ISSUE_DRAFTS.md)
 > for planned improvements.
 
 A maintainer will review within a reasonable time. If you haven't heard back in a week, feel free to ping the thread.
@@ -102,6 +103,26 @@ pending deployment:
 
 Tagged releases use the same approval gate before goreleaser runs. If a run is
 cancelled or a new commit is pushed, a new approval is required.
+
+---
+
+## Branch protection
+
+The `main` branch is protected by an active repository ruleset named
+`Protect main`:
+
+- Direct pushes to `main` are blocked; every change must go through a pull
+  request.
+- At least one approving pull request review is required.
+- Stale review approvals are dismissed when new commits are pushed, and all
+  review conversations must be resolved before merging.
+- Force pushes and branch deletion are blocked.
+- Repository admins can bypass the ruleset only when merging a pull request, so
+  direct pushes remain blocked even for administrators.
+
+Repository admins manage the ruleset under **Settings → Rules → Rulesets** or
+through the REST API (`GET /repos/{owner}/{repo}/rulesets`). Update this section
+when ruleset settings change.
 
 ---
 
